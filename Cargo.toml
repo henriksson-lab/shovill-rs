@@ -1,0 +1,16 @@
+[package]
+name = "shovill-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Rust implementation of the Shovill paired-end read assembly workflow"
+repository = "https://github.com/henriksson-lab/shovill-rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5", features = ["derive", "env"] }
+chrono = "0.4"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+noodles = { version = "0.109", features = ["bam", "bgzf", "fasta", "fastq", "sam"] }
+regex = "1"
+shlex = "1"
+tempfile = "3"
