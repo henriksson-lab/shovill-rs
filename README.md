@@ -20,44 +20,47 @@ versions, the command line, and a small fixture.
 ## Benchmark
 
 The SKESA benchmark used isolate `A_E01_S49` with 1,491,728 input read pairs.
-Both workflows used 8 threads, 16 GB of RAM, 150× target depth, trimming,
-a 200 bp minimum contig length, and minimum coverage of 2. They estimated
-the genome at 1,973,268 bp and sampled 1,049,382 read pairs.
+All runs used 8 threads, `--ram 16`, 150× target depth, trimming, a 200 bp
+minimum contig length, and minimum coverage of 2. They estimated the genome
+at 1,973,268 bp and sampled 1,049,382 read pairs.
 
 ### Full SKESA workflow
 
-Shovill 1.4.3 and `shovill-rs` ran sequentially on a shared Xeon Gold 6138
-host with RAM-backed storage for inputs, intermediate files, and outputs.
-The Rust run used `shovill-rs` at `90ac3d8` and `skesa-rs` at `f6c932f`.
-Stage times measure intervals between workflow log markers, with Pilon timed
-directly. The alignment row includes clipping, coordinate sorting, and BAM
-indexing. Upstream pipelines the first three operations. Rust sorts the BAM
-after alignment and clipping. Each column is one observed run under shared-host
-contention.
+These are single runs on a shared Xeon Gold 6138 host with RAM-backed storage.
+The first two columns are the earlier Shovill 1.4.3 and Rust disk-backed runs
+(`shovill-rs` at `90ac3d8`, `skesa-rs` at `f6c932f`). The third used
+`shovill-rs` at `128ccfa` with `--intermediate-storage memory` and the default
+single Pilon worker. Runs took place at different times under shared-host
+contention. Stage times are intervals between log markers. Pilon was timed
+separately for the earlier runs.
 
-| Step | Upstream wall time (s) | Rust wall time (s) |
-| --- | ---: | ---: |
-| Startup and dependency checks | 3.8 | 0.1 |
-| Read statistics | 8.3 | 5.3 |
-| Genome-size estimation (KMC) | 10.7 | 4.7 |
-| Read subsampling | 14.0 | 13.8 |
-| Read trimming (Trimmomatic) | 84.9 | 37.8 |
-| Read error correction (Lighter) | 92.1 | 23.2 |
-| Paired-read stitching (FLASH) | 75.8 | 21.8 |
-| SKESA draft assembly | 165.1 | 84.5 |
-| GFA graph construction | 108.7 | 41.4 |
-| Polishing reference indexing | 1.5 | 0.9 |
-| Align, clip, sort, and index BAM | 31.0 | 57.8 |
-| Pilon polishing | 18.5 | 8.6 |
-| Finalize and write outputs | 0.2 | <0.1 |
-| **Total wall time** | **614.6** | **300.0** |
+| Step | Shovill 1.4.3 wall time (s) | Rust disk-backed wall time (s) | Rust memory wall time (s) |
+| --- | ---: | ---: | ---: |
+| Startup and dependency checks | 3.8 | 0.1 | <0.1 |
+| Read statistics | 8.3 | 5.3 | 5.1 |
+| Genome-size estimation (KMC) | 10.7 | 4.7 | 7.7 |
+| Read subsampling | 14.0 | 13.8 | 8.3 |
+| Read trimming (Trimmomatic) | 84.9 | 37.8 | 33.9 |
+| Read error correction (Lighter) | 92.1 | 23.2 | 19.1 |
+| Paired-read stitching (FLASH) | 75.8 | 21.8 | 11.0 |
+| SKESA draft assembly | 165.1 | 84.5 | 118.5 |
+| GFA graph construction | 108.7 | 41.4 | 67.2 |
+| Polishing reference indexing | 1.5 | 0.9 | 1.2 |
+| Align, clip, sort, and index BAM | 31.0 | 57.8 | 93.7 |
+| Pilon polishing | 18.5 | 8.6 | 13.5 |
+| Finalize and write outputs | 0.2 | <0.1 | 1.8 |
+| **Total wall time** | **614.6** | **300.0** | **381.0** |
 
-Total user and system CPU time was 1,517 s upstream and 974 s in Rust.
-Sampled, trimmed, and corrected reads matched after decompression. FLASH
-produced the same merged reads and unmerged pairs in a different order.
-Both runs produced 25 polished contigs with zero Pilon corrections. Upstream
-assembled 1,976,350 bp and Rust assembled 1,976,058 bp. Twenty-three contig
-sequences matched up to order and strand.
+The memory run took 921.3 s of user and system CPU time with a 5.32 GiB peak
+RSS. The earlier Rust run took 974.1 CPU seconds with a 3.42 GiB peak RSS.
+In the memory run, alignment and clipping took 48.2 s, and BAM sorting and
+indexing took 45.5 s.
+
+All three runs produced 25 polished contigs with zero Pilon corrections. The
+upstream, Rust disk-backed, and Rust memory runs assembled 1,976,350 bp,
+1,976,058 bp, and 1,976,329 bp, respectively. Up to contig order and strand,
+the memory run shared 22 contig sequences with upstream and 20 with the
+earlier Rust run.
 
 ### GFA connector on identical inputs
 
