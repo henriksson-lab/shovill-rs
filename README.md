@@ -26,41 +26,43 @@ at 1,973,268 bp and sampled 1,049,382 read pairs.
 
 ### Full SKESA workflow
 
-These are single runs on a shared Xeon Gold 6138 host with RAM-backed storage.
-The first two columns are the earlier Shovill 1.4.3 and Rust disk-backed runs
-(`shovill-rs` at `90ac3d8`, `skesa-rs` at `f6c932f`). The third used
-`shovill-rs` at `128ccfa` with `--intermediate-storage memory` and the default
-single Pilon worker. Runs took place at different times under shared-host
-contention. Stage times are intervals between log markers. Pilon was timed
-separately for the earlier runs.
+Both modes used the same `shovill-rs` build (`c77dc66`) and ran consecutively
+on a shared Xeon Gold 6138 host with RAM-backed storage. The disk run used
+temporary files on that storage. Both used the default single Pilon worker.
+Stage timings come from log markers. CPU time includes user and system time
+across threads and subprocesses.
 
-| Step | Shovill 1.4.3 wall time (s) | Rust disk-backed wall time (s) | Rust memory wall time (s) |
-| --- | ---: | ---: | ---: |
-| Startup and dependency checks | 3.8 | 0.1 | <0.1 |
-| Read statistics | 8.3 | 5.3 | 5.1 |
-| Genome-size estimation (KMC) | 10.7 | 4.7 | 7.7 |
-| Read subsampling | 14.0 | 13.8 | 8.3 |
-| Read trimming (Trimmomatic) | 84.9 | 37.8 | 33.9 |
-| Read error correction (Lighter) | 92.1 | 23.2 | 19.1 |
-| Paired-read stitching (FLASH) | 75.8 | 21.8 | 11.0 |
-| SKESA draft assembly | 165.1 | 84.5 | 118.5 |
-| GFA graph construction | 108.7 | 41.4 | 67.2 |
-| Polishing reference indexing | 1.5 | 0.9 | 1.2 |
-| Align, clip, sort, and index BAM | 31.0 | 57.8 | 93.7 |
-| Pilon polishing | 18.5 | 8.6 | 13.5 |
-| Finalize and write outputs | 0.2 | <0.1 | 1.8 |
-| **Total wall time** | **614.6** | **300.0** | **381.0** |
+| Step | Disk wall (s) | Memory wall (s) | Disk CPU (s) | Memory CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Startup and dependency checks | <0.1 | <0.1 | <0.1 | <0.1 |
+| Read statistics | 5.0 | 5.3 | 3.8 | 4.5 |
+| Genome-size estimation (KMC) | 3.3 | 7.6 | 18.1 | 26.0 |
+| Read sampling and trimming | 51.1 | 47.9 | 135.8 | 119.2 |
+| Read error correction (Lighter) | 33.7 | 18.8 | 83.8 | 79.1 |
+| Paired-read stitching (FLASH) | 14.0 | 11.1 | 58.7 | 22.1 |
+| SKESA draft assembly | 99.4 | 124.4 | 225.5 | 243.5 |
+| GFA graph construction | 42.1 | 44.5 | 227.0 | 229.8 |
+| Polishing reference indexing | 0.7 | 0.7 | 0.7 | 0.7 |
+| Align and clip BAM | 29.2 | 22.0 | 183.5 | 127.8 |
+| Sort and index BAM | 11.7 | 3.2 | 22.6 | 2.2 |
+| Pilon and final outputs | 8.8 | 11.2 | 8.3 | 9.2 |
+| **Total** | **299.0** | **296.7** | **967.8** | **863.9** |
 
-The memory run took 921.3 s of user and system CPU time with a 5.32 GiB peak
-RSS. The earlier Rust run took 974.1 CPU seconds with a 3.42 GiB peak RSS.
-In the memory run, alignment and clipping took 48.2 s, and BAM sorting and
-indexing took 45.5 s.
+Memory mode used 10.7% less CPU and peaked at 5.07 GiB RSS. The disk run
+peaked at 3.58 GiB. Both produced byte-identical FASTA, GFA, and correction
+reports, with 25 polished contigs totaling 1,976,329 bp and zero Pilon
+corrections.
 
-All three runs produced 25 polished contigs with zero Pilon corrections. The
-upstream, Rust disk-backed, and Rust memory runs assembled 1,976,350 bp,
-1,976,058 bp, and 1,976,329 bp, respectively. Up to contig order and strand,
-the memory run shared 22 contig sequences with upstream and 20 with the
-earlier Rust run.
+Memory mode gained the most CPU time in alignment, sorting, and stitching.
+Both paths use the same Rust read-statistics and SKESA assembly code. The
+single run per mode includes variation from shared-host contention. In two
+additional KMC runs per mode, the RAM-only counter used 20.5–21.2 CPU seconds
+and the disk-backed counter used 18.3–19.3 CPU seconds. Both counted the same
+number of distinct k-mers.
+
+Earlier runs on the same isolate measured 614.6 s for Shovill 1.4.3 and
+381.0 s for the previous Rust memory workflow.
+[Historical per-stage results](https://github.com/henriksson-lab/shovill-rs/blob/74e98a2/README.md#benchmark)
 
 ### GFA connector on identical inputs
 
@@ -104,13 +106,16 @@ inputs, including in-memory byte slices. Use `read_all` for small inputs,
 `read_chunk` to reuse buffers, or `sample` to send decoded read pairs directly
 to a caller-provided sink.
 
+`read_batch::PairBatch` packs decoded pairs into contiguous byte chunks.
+Each read view borrows its name, description, sequence, and quality scores
+through field offsets. Consumers can iterate across the batch or take
+ownership of its chunks separately.
+
 `intermediate::PairStore` makes decoded pairs replayable for multi-pass
 algorithms. With the optional `spill` feature, `StoragePolicy::Auto`
 switches to a temporary file at a caller-supplied byte budget. `Memory` and
 `Disk` force either storage mode. The budget covers the store's buffered
-payload. The assembly command streams selected pairs to trimming in bounded
-batches and uses files for downstream read and alignment handoffs. Its
-`--ram` option supplies memory settings to KMC, the assembler, and the sorter.
+payload.
 
 ## Assemble
 
@@ -131,6 +136,9 @@ Use `--intermediate-storage memory` to run the default SKESA assembly and
 polishing workflow in one process. It reads the input FASTQs and writes the
 final FASTA, GFA, correction report, and log. It keeps sampled reads, the draft,
 the BWA-MEM2 reference index, and the sorted alignment and index in memory.
+BWA-MEM2 hands owned alignment batches to a BAM encoder. The sorter groups alignment
+buffers by contig and sorts their coordinates and offsets. Pilon reads the
+result from uncompressed BGZF blocks in memory.
 Disk storage is the default and supports `--keepfiles`, SPAdes, and custom
 SKESA `--opts`. Memory storage can use more RAM than disk storage. `--ram`
 configures the individual tools' budgets.
