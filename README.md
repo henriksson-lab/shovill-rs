@@ -44,6 +44,56 @@ FASTA files and nine identical Pilon corrections. Both runs produced 25
 polished contigs totaling 170,178 bp. All 48 segments, 62 links, and 25 paths
 in the GFA matched. The header recorded each assembler's version.
 
+## Benchmark
+
+The SKESA benchmark used isolate `A_E01_S49` with 1,491,728 input read pairs.
+Both workflows used 8 threads, 16 GB of RAM, 150× target depth, trimming,
+a 200 bp minimum contig length, and minimum coverage of 2. They estimated
+the genome at 1,973,268 bp and sampled 1,049,382 read pairs.
+
+### Full SKESA workflow
+
+Shovill 1.4.3 and `shovill-rs` ran sequentially on a shared Xeon Gold 6138
+host with RAM-backed storage for inputs, intermediate files, and outputs.
+The Rust run used `shovill-rs` at `90ac3d8` and `skesa-rs` at `f6c932f`.
+Stage times measure intervals between workflow log markers, with Pilon timed
+directly. The alignment row includes clipping, coordinate sorting, and BAM
+indexing. Upstream pipelines the first three operations. Rust sorts the BAM
+after alignment and clipping. Each column is one observed run under shared-host
+contention.
+
+| Step | Upstream wall time (s) | Rust wall time (s) |
+| --- | ---: | ---: |
+| Startup and dependency checks | 3.8 | 0.1 |
+| Read statistics | 8.3 | 5.3 |
+| Genome-size estimation (KMC) | 10.7 | 4.7 |
+| Read subsampling | 14.0 | 13.8 |
+| Read trimming (Trimmomatic) | 84.9 | 37.8 |
+| Read error correction (Lighter) | 92.1 | 23.2 |
+| Paired-read stitching (FLASH) | 75.8 | 21.8 |
+| SKESA draft assembly | 165.1 | 84.5 |
+| GFA graph construction | 108.7 | 41.4 |
+| Polishing reference indexing | 1.5 | 0.9 |
+| Align, clip, sort, and index BAM | 31.0 | 57.8 |
+| Pilon polishing | 18.5 | 8.6 |
+| Finalize and write outputs | 0.2 | <0.1 |
+| **Total wall time** | **614.6** | **300.0** |
+
+Total user and system CPU time was 1,517 s upstream and 974 s in Rust.
+Sampled, trimmed, and corrected reads matched after decompression. FLASH
+produced the same merged reads and unmerged pairs in a different order.
+Both runs produced 25 polished contigs with zero Pilon corrections. Upstream
+assembled 1,976,350 bp and Rust assembled 1,976,058 bp. Twenty-three contig
+sequences matched up to order and strand.
+
+### GFA connector on identical inputs
+
+Two runs per build used the same saved FLASH reads and draft assembly. The
+optimized Rust connector at `f6c932f` averaged 273.8 user CPU seconds, down
+from 388.0 in the previous Rust build and 355.3 in upstream C++ 1.1.1.
+All six GFA files matched byte for byte. The Rust builds used 16 codegen
+units and disabled cross-crate LTO.
+
 ## Build and run
 
 ```sh
