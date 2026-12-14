@@ -9,7 +9,7 @@ repository = "https://github.com/henriksson-lab/shovill-rs"
 cli = [
     "dep:bwa", "dep:chrono", "dep:clap", "dep:flash", "dep:kmc", "dep:lighter", "dep:pilon", "dep:rayon",
     "dep:regex", "dep:shlex", "dep:skesa", "dep:trimmomatic",
-    "noodles/bam", "noodles/bgzf", "noodles/csi", "noodles/core", "noodles/fasta", "noodles/sam", "spill",
+    "noodles/bam", "noodles/bgzf", "noodles/fasta", "noodles/sam", "spill",
 ]
 spill = ["dep:tempfile"]
 
@@ -19,7 +19,7 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
-bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "7c8496272f44c7fd3ceecf08a8003eaf3281af7e", default-features = false, optional = true }
+bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "99e3657f7322f247259a144a0e7caaa854dac9a5", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive", "env"], optional = true }
 chrono = { version = "0.4", optional = true }
 flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "09bd57de6702004f4e6b0547d68ef7b1214e38f9", optional = true }
@@ -27,7 +27,7 @@ kmc = { package = "kmc-rs", git = "https://github.com/henriksson-lab/kmc-rs.git"
 lighter = { package = "lighter-rs", git = "https://github.com/henriksson-lab/lighter-rs.git", rev = "a742c8c0063bd1d154e73273b74e056a2dd23f4e", optional = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 noodles = { version = "0.109", features = ["fastq"] }
-pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "c260d2d5c8a424620a461366e655d02e8d612095", optional = true }
+pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "6039dccff0553ae023d931fc4ba67cdd52ea68cb", optional = true }
 rayon = { version = "1.12", optional = true }
 regex = { version = "1", optional = true }
 shlex = { version = "1", optional = true }

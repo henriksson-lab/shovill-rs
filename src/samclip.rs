@@ -67,11 +67,20 @@ impl ClipFilter {
         };
         let left = clip(1)?.saturating_add(clip(2)?);
         let right = clip(3)?.saturating_add(clip(4)?);
+        Ok(self.keep_clip_lengths(length, start, read_len, left, right))
+    }
+
+    pub fn keep_clip_lengths(
+        &self,
+        reference_length: u64,
+        start: u64,
+        read_len: usize,
+        left: u64,
+        right: u64,
+    ) -> bool {
         let end = start.saturating_add(read_len as u64).saturating_sub(1);
-        Ok(
-            (left <= self.max_clip || start <= 1_u64.saturating_add(left))
-                && (right <= self.max_clip || end >= length.saturating_sub(right)),
-        )
+        (left <= self.max_clip || start <= 1_u64.saturating_add(left))
+            && (right <= self.max_clip || end >= reference_length.saturating_sub(right))
     }
 
     pub fn filter_sam(

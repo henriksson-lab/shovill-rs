@@ -122,7 +122,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bwa-mem2-pure-rs"
 version = "0.2.2"
-source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=7c8496272f44c7fd3ceecf08a8003eaf3281af7e#7c8496272f44c7fd3ceecf08a8003eaf3281af7e"
+source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=99e3657f7322f247259a144a0e7caaa854dac9a5#99e3657f7322f247259a144a0e7caaa854dac9a5"
 dependencies = [
  "cpu-time",
  "flate2",
@@ -673,7 +673,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "pilon-rs"
 version = "1.24.0"
-source = "git+https://github.com/henriksson-lab/pilon-rs.git?rev=c260d2d5c8a424620a461366e655d02e8d612095#c260d2d5c8a424620a461366e655d02e8d612095"
+source = "git+https://github.com/henriksson-lab/pilon-rs.git?rev=6039dccff0553ae023d931fc4ba67cdd52ea68cb#6039dccff0553ae023d931fc4ba67cdd52ea68cb"
 dependencies = [
  "chrono",
  "noodles",

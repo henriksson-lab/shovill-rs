@@ -25,3 +25,27 @@ On the same fixture, swapping only the assembler between upstream SPAdes
 FASTA files and nine identical Pilon corrections. Both runs produced 25
 polished contigs totaling 170,178 bp. All 48 segments, 62 links, and 25 paths
 in the GFA matched. The header recorded each assembler's version.
+
+## SKESA replay on fixed read order
+
+SKESA `7474b61` loaded the same saved FLASH fragments and mate files for
+`A_E01_S49` in the same order in both runs. The replay used eight workers,
+a 16 GiB assembly setting, and the release build with `phase-timing`.
+The assembly and connector used the same packed read collection. The
+reported stage times exclude loading that collection.
+
+| Measurement | First run | Second run |
+| --- | ---: | ---: |
+| Draft assembly wall time (s) | 65.8 | 47.6 |
+| Read cleaning across assembly iterations (s) | 27.4 | 23.7 |
+| Assembly k-mer counting (s) | 8.5 | 4.7 |
+| GFA connector wall time (s) | 32.6 | 28.9 |
+| Connector adapter clipping (s) | 14.3 | 10.4 |
+| Whole replay instructions (billions) | 940.8 | 940.9 |
+| Whole replay cache misses (billions) | 3.95 | 4.02 |
+
+Both draft FASTAs and GFAs matched byte for byte. The Linux `perf stat`
+hardware counters include read loading and cover the whole process. Cache
+miss counts cannot identify which phase generated them. The combination of
+nearly identical instruction counts and different wall times shows the
+variation present even with the read order held fixed.

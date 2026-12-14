@@ -1,7 +1,7 @@
 use crate::fastq::{self, PairedReader};
 use anyhow::{Context, Result, anyhow, ensure};
 use shovill_rs::read_batch::{PairBatch, ReadView};
-use std::path::Path;
+use std::{io::BufRead, num::NonZeroUsize, path::Path};
 use trimmomatic::{
     Options,
     adapter::{AdapterClip, AdapterClipConfig},
@@ -100,48 +100,49 @@ pub fn sample_and_trim(
     Ok(count)
 }
 
-pub fn memory(pairs: PairBatch, pool: &rayon::ThreadPool) -> Result<PairBatch> {
+pub fn memory(
+    source: &mut PairedReader<impl BufRead, impl BufRead>,
+    fraction: Option<f64>,
+    pool: &rayon::ThreadPool,
+) -> Result<(PairBatch, u64)> {
     let trimmer = Trimmer::new(steps()?);
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let mut outcomes = Vec::with_capacity(BATCH_SIZE);
     let mut headers = [String::new(), String::new()];
     let mut quality = [Vec::new(), Vec::new()];
     let mut trimmed = PairBatch::default();
-    for chunk in pairs.into_chunks() {
-        let mut input = chunk.iter();
-        let mut views = Vec::with_capacity(BATCH_SIZE);
-        loop {
-            views.clear();
-            views.extend(input.by_ref().take(BATCH_SIZE));
-            if views.is_empty() {
-                break;
-            }
-            for (i, &pair) in views.iter().enumerate() {
-                fill_pair(&mut batch, i, pair, &mut headers)?;
-            }
-            trimmer
-                .trim_pairs_with_pool(&mut batch[..views.len()], &mut outcomes, pool)
-                .map_err(|error| anyhow!(error))
-                .context("Trimmomatic read trimming")?;
-            for ((raw, reads), &status) in views.iter().zip(&batch).zip(&outcomes) {
-                if status != PairStatus::Both {
-                    continue;
-                }
-                for (bytes, read) in quality.iter_mut().zip(reads) {
-                    bytes.clear();
-                    for &value in read.qualities() {
-                        bytes.push(u8::try_from(value)?);
-                    }
-                }
-                trimmed.push([0, 1].map(|i| ReadView {
-                    sequence: reads[i].bases(),
-                    quality_scores: &quality[i],
-                    ..raw[i]
-                }))?;
-            }
+    let count = source.sample_chunks(fraction, NonZeroUsize::new(BATCH_SIZE).unwrap(), |raw| {
+        for (i, pair) in raw.iter().enumerate() {
+            fill_pair(
+                &mut batch,
+                i,
+                pair.each_ref().map(ReadView::from),
+                &mut headers,
+            )?;
         }
-    }
-    Ok(trimmed)
+        trimmer
+            .trim_pairs_with_pool(&mut batch[..raw.len()], &mut outcomes, pool)
+            .map_err(|error| anyhow!(error))
+            .context("Trimmomatic read trimming")?;
+        for ((raw, reads), &status) in raw.iter().zip(&batch).zip(&outcomes) {
+            if status != PairStatus::Both {
+                continue;
+            }
+            for (bytes, read) in quality.iter_mut().zip(reads) {
+                bytes.clear();
+                for &value in read.qualities() {
+                    bytes.push(u8::try_from(value)?);
+                }
+            }
+            trimmed.push([0, 1].map(|i| ReadView {
+                sequence: reads[i].bases(),
+                quality_scores: &quality[i],
+                ..ReadView::from(&raw[i])
+            }))?;
+        }
+        Ok(())
+    })?;
+    Ok((trimmed, count))
 }
 
 fn fill_pair(
@@ -226,6 +227,22 @@ mod tests {
         assert!(!fs::read(&saved[0])?.is_empty());
         for (saved, fused) in saved.iter().zip(&fused) {
             assert_eq!(fs::read(saved)?, fs::read(fused)?);
+        }
+        let mut source = PairedReader::from_readers(fastq::reader(left)?, fastq::reader(right)?);
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
+        let (trimmed, memory_count) = memory(&mut source, Some(0.9), &pool)?;
+        assert_eq!(memory_count, count);
+        let saved =
+            PairedReader::from_readers(fastq::reader(&saved[0])?, fastq::reader(&saved[1])?)
+                .read_all()?;
+        assert_eq!(trimmed.len(), saved.len());
+        for (pair, expected) in trimmed.iter().zip(saved) {
+            for (read, expected) in pair.into_iter().zip(&expected) {
+                assert_eq!(read.name, expected.name());
+                assert_eq!(read.description, expected.description());
+                assert_eq!(read.sequence, expected.sequence());
+                assert_eq!(read.quality_scores, expected.quality_scores());
+            }
         }
         Ok(())
     }

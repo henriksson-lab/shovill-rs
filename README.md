@@ -104,7 +104,8 @@ Check the executable paths with `shovill-rs --check --assembler skesa`.
 The default build exposes the read APIs. `fastq::PairedReader` accepts buffered
 inputs, including in-memory byte slices. Use `read_all` for small inputs,
 `read_chunk` to reuse buffers, or `sample` to send decoded read pairs directly
-to a caller-provided sink.
+to a caller-provided sink. Use `sample_chunks` when the consumer processes
+a batch at a time, as Trimmomatic does.
 
 `read_batch::PairBatch` packs decoded pairs into contiguous byte chunks.
 Each read view borrows its name, description, sequence, and quality scores
@@ -135,10 +136,10 @@ copy of the sampled reads. Read statistics and assembly summaries run in Rust.
 Use `--intermediate-storage memory` to run the default SKESA assembly and
 polishing workflow in one process. It reads the input FASTQs and writes the
 final FASTA, GFA, correction report, and log. It keeps sampled reads, the draft,
-the BWA-MEM2 reference index, and the sorted alignment and index in memory.
-BWA-MEM2 hands owned alignment batches to a BAM encoder. The sorter groups alignment
-buffers by contig and sorts their coordinates and offsets. Pilon reads the
-result from uncompressed BGZF blocks in memory.
+and the BWA-MEM2 reference index in memory. Sampling and trimming reuse the
+same input buffers and only the retained trimmed pairs are packed. BWA-MEM2
+hands typed batches to the clipping and packing thread. Pilon reads the
+bases, qualities, and CIGARs directly by contig and coordinate.
 Disk storage is the default and supports `--keepfiles`, SPAdes, and custom
 SKESA `--opts`. Memory storage can use more RAM than disk storage. `--ram`
 configures the individual tools' budgets.

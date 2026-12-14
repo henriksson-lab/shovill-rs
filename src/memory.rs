@@ -7,7 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use rayon::prelude::*;
-use shovill_rs::fastq::{PairedReader, ReadPair};
+use shovill_rs::fastq::PairedReader;
 use shovill_rs::read_batch::{PairBatch, ReadView};
 use skesa::reads_getter::ReadsBuilder;
 use std::fs::{self, OpenOptions};
@@ -44,27 +44,37 @@ pub(crate) fn assemble(input: Input<'_>) -> Result<()> {
     tools.log("Keeping intermediates in memory")?;
     let mut source =
         PairedReader::from_readers(fastq::reader(&reads[0])?, fastq::reader(&reads[1])?);
-    let mut prepared = PairBatch::default();
-    if let Some(fraction) = fraction {
-        tools.log("Subsampling reads")?;
-        let count = source.sample(fraction, |pair| {
-            prepared.push(pair.each_ref().map(ReadView::from))
+    let cores = cpus.min(crate::available_cpus()).max(1);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(cores).build()?;
+    let (prepared, count) = if opts.trim {
+        tools.log(if fraction.is_some() {
+            "Trimming paired reads with Trimmomatic while subsampling"
+        } else {
+            "Trimming paired reads with Trimmomatic"
         })?;
+        trim::memory(&mut source, fraction, &pool)?
+    } else {
+        let mut prepared = PairBatch::default();
+        if fraction.is_some() {
+            tools.log("Subsampling reads")?;
+        }
+        let count = source.sample_chunks(
+            fraction,
+            std::num::NonZeroUsize::new(1024).unwrap(),
+            |batch| {
+                for pair in batch {
+                    prepared.push(pair.each_ref().map(ReadView::from))?;
+                }
+                Ok(())
+            },
+        )?;
+        (prepared, count)
+    };
+    if let Some(fraction) = fraction {
         ensure!(count > 0, "depth reduction discarded all read pairs");
         tools.log(format_args!(
             "Subsampled to {count} read pairs at proportion {fraction:.4}"
         ))?;
-    } else {
-        let mut pair = ReadPair::default();
-        while source.read_pair(&mut pair)? {
-            prepared.push(pair.each_ref().map(ReadView::from))?;
-        }
-    }
-    let cores = cpus.min(crate::available_cpus()).max(1);
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(cores).build()?;
-    if opts.trim {
-        tools.log("Trimming paired reads with Trimmomatic")?;
-        prepared = trim::memory(prepared, &pool)?;
     }
 
     let packed = packed_reads(&prepared, &input, &pool)?;

@@ -149,6 +149,39 @@ impl<L: BufRead, R: BufRead> PairedReader<L, R> {
         }
         Ok(count)
     }
+
+    /// Visit selected pairs in reusable batches. A missing fraction keeps every pair.
+    pub fn sample_chunks(
+        &mut self,
+        fraction: Option<f64>,
+        limit: NonZeroUsize,
+        mut emit: impl FnMut(&[ReadPair]) -> Result<()>,
+    ) -> Result<u64> {
+        ensure!(
+            fraction.is_none_or(|value| (0.0..=1.0).contains(&value)),
+            "invalid sampling fraction"
+        );
+        let mut rng = SeqKitSampler::new();
+        let mut batch = Vec::new();
+        let mut count = 0;
+        loop {
+            fill_chunk(&mut batch, limit, |pair| {
+                while self.read_pair(pair)? {
+                    if fraction.is_none_or(|value| rng.next() <= value) {
+                        return Ok::<_, anyhow::Error>(true);
+                    }
+                }
+                Ok(false)
+            })?;
+            if !batch.is_empty() {
+                emit(&batch)?;
+                count += batch.len() as u64;
+            }
+            if batch.len() < limit.get() {
+                return Ok(count);
+            }
+        }
+    }
 }
 
 pub(crate) fn fill_chunk<E>(

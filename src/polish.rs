@@ -3,16 +3,16 @@ use crate::{
     samclip::{ClipFilter, require_reference_name},
 };
 use anyhow::{Context, Result, ensure};
-use noodles::sam::alignment::Record as _;
 use noodles::sam::alignment::io::Write as _;
-use noodles::{bam, bgzf, csi, fasta, sam};
+use noodles::{bam, bgzf, fasta, sam};
+use pilon::alignment_batch::{AlignmentBatch, PileupRead};
+use sam::alignment::record::cigar::{Op, op::Kind};
 use shovill_rs::read_batch::PairBatch;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Cursor, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 
 pub struct PolishOptions<'a> {
     pub reference: &'a Path,
@@ -137,10 +137,6 @@ pub(crate) fn in_memory(
     tools: &Tools,
 ) -> Result<pilon::pilon::PolishedGenome> {
     use bwa::mem_api::MemAligner;
-    use csi::binning_index::{
-        Indexer,
-        index::reference_sequence::{bin::Chunk, index::BinnedIndex},
-    };
     tools.log("Indexing the polishing reference in memory")?;
     let mut aligner =
         MemAligner::from_fasta(reference, threads).map_err(|error| anyhow::anyhow!(error))?;
@@ -169,66 +165,29 @@ pub(crate) fn in_memory(
     );
     let clip = ClipFilter::new(&lengths, 5);
     tools.log("Aligning reads with BWA-MEM2 in memory")?;
-    let reference_count = header.reference_sequences().len();
-    let buckets = std::thread::scope(|scope| {
-        // Match the file pipeline's overlap between alignment and conversion.
-        // Transfer ownership of each BWA batch and keep the handoff bounded.
+    let assembled = std::thread::scope(|scope| {
+        // The adapter converts and packs one batch while BWA aligns the next.
         let (send, receive) = std::sync::mpsc::sync_channel(0);
-        let encoder = std::thread::Builder::new()
-            .name("polishing-bam".into())
-            .spawn_scoped(scope, || encode_bam_batches(receive, &header, &clip))?;
+        let collector = std::thread::Builder::new()
+            .name("polishing-alignments".into())
+            .spawn_scoped(scope, || collect_alignments(receive, header, &clip))?;
         let aligned = send_alignment_batches(&mut aligner, &pairs, send);
-        let buckets = encoder
+        let assembled = collector
             .join()
-            .map_err(|_| anyhow::anyhow!("polishing encoder panicked"))??;
+            .map_err(|_| anyhow::anyhow!("polishing alignment collector panicked"))??;
         aligned?;
-        Ok::<_, anyhow::Error>(buckets)
+        Ok::<_, anyhow::Error>(assembled)
     })?;
     drop(aligner);
     drop(pairs);
 
     tools.log("Sorting and indexing polishing alignments in memory")?;
-    // Pilon seeks by BGZF virtual offset. Stored blocks preserve those offsets
-    // without deflating an alignment stream that lives entirely in RAM.
-    let bgzf = bgzf::io::writer::Builder::default()
-        .set_compression_level(bgzf::io::writer::CompressionLevel::NONE)
-        .build_from_writer(Vec::new());
-    let mut bam = bam::io::Writer::from(bgzf);
-    bam.write_header(&header)?;
-    let mut indexer = Indexer::<BinnedIndex>::new(14, 6);
-    for (reference, mut bucket) in buckets.into_iter().enumerate() {
-        // The strand tie-break matches coordinate sorting in SAMtools.
-        bucket
-            .records
-            .sort_by_key(|record| (record.start, record.flags.is_reverse_complemented()));
-        for record in bucket.records {
-            let start = bam.get_ref().virtual_position();
-            bam.get_mut().write_all(
-                &bucket.blocks[record.block as usize]
-                    [record.offset as usize..(record.offset + record.len) as usize],
-            )?;
-            let end = bam.get_ref().virtual_position();
-            let context = match (
-                noodles::core::Position::new(record.start as usize),
-                noodles::core::Position::new(record.end as usize),
-            ) {
-                (Some(start), Some(end)) if reference < reference_count => {
-                    Some((reference, start, end, !record.flags.is_unmapped()))
-                }
-                _ => None,
-            };
-            indexer.add_record(context, Chunk::new(start, end))?;
-        }
-    }
-    bam.try_finish()?;
-    let bytes = SharedBam(Arc::new(bam.into_inner().into_inner()));
-    let mut input = [pilon::bam_file::BamFile::from_source(
+    let mut input = [pilon::bam_file::BamFile::from_alignments(
         "Shovill in-memory alignments",
-        indexer.build(header.reference_sequences().len()),
+        assembled,
         pilon::bam_file::BamType::Frags,
         pilon::bam_file::ReadType::Short,
-        move || Ok(Cursor::new(bytes.clone())),
-    )?];
+    )];
     tools.log(format_args!(
         "Polishing assembly with Pilon ({workers} pileup workers)"
     ))?;
@@ -240,71 +199,10 @@ pub(crate) fn in_memory(
     Ok(pilon::pilon::PolishedGenome { fasta, changes })
 }
 
-#[derive(Default)]
-struct AlignmentBucket {
-    blocks: Vec<Vec<u8>>,
-    records: Vec<AlignmentOffset>,
-}
-
-struct AlignmentOffset {
-    start: u32,
-    end: u32,
-    flags: sam::alignment::record::Flags,
-    block: u32,
-    offset: u32,
-    len: u32,
-}
-
-impl AlignmentBucket {
-    fn push(
-        &mut self,
-        encoded: &[u8],
-        start: Option<usize>,
-        end: Option<usize>,
-        flags: sam::alignment::record::Flags,
-    ) -> Result<()> {
-        const BLOCK_BYTES: usize = 256 * 1024;
-        let start = u32::try_from(start.unwrap_or(0))?;
-        let end = u32::try_from(end.unwrap_or(0))?;
-        let len = u32::try_from(encoded.len())?;
-        if self
-            .blocks
-            .last()
-            .is_none_or(|block| block.len().saturating_add(encoded.len()) > BLOCK_BYTES)
-        {
-            self.blocks
-                .push(Vec::with_capacity(BLOCK_BYTES.max(encoded.len())));
-        }
-        let block = u32::try_from(self.blocks.len() - 1)?;
-        let data = &mut self.blocks[block as usize];
-        let offset = data.len() as u32;
-        data.extend_from_slice(encoded);
-        self.records.push(AlignmentOffset {
-            start,
-            end,
-            flags,
-            block,
-            offset,
-            len,
-        });
-        Ok(())
-    }
-}
-
-// Sharing the Vec keeps its allocation when opening another Pilon reader.
-#[derive(Clone)]
-struct SharedBam(Arc<Vec<u8>>);
-
-impl AsRef<[u8]> for SharedBam {
-    fn as_ref(&self) -> &[u8] {
-        self.0.as_slice()
-    }
-}
-
 fn send_alignment_batches(
     aligner: &mut bwa::mem_api::MemAligner,
     pairs: &PairBatch,
-    send: std::sync::mpsc::SyncSender<Vec<String>>,
+    send: std::sync::mpsc::SyncSender<Vec<bwa::mem_api::MemAlignedRead>>,
 ) -> Result<()> {
     use bwa::mem_api::MemReadPair;
     let mut batch = Vec::new();
@@ -327,7 +225,7 @@ fn send_alignment_batches(
         if bases >= limit {
             send.send(
                 aligner
-                    .align_pairs(&batch)
+                    .align_pairs_records(&batch)
                     .map_err(|error| anyhow::anyhow!(error))?,
             )
             .context("polishing encoder stopped")?;
@@ -338,7 +236,7 @@ fn send_alignment_batches(
     if !batch.is_empty() {
         send.send(
             aligner
-                .align_pairs(&batch)
+                .align_pairs_records(&batch)
                 .map_err(|error| anyhow::anyhow!(error))?,
         )
         .context("polishing encoder stopped")?;
@@ -346,41 +244,103 @@ fn send_alignment_batches(
     Ok(())
 }
 
-fn encode_bam_batches(
-    batches: impl IntoIterator<Item = Vec<String>>,
-    header: &sam::Header,
+fn collect_alignments(
+    batches: impl IntoIterator<Item = Vec<bwa::mem_api::MemAlignedRead>>,
+    header: sam::Header,
     clip: &ClipFilter,
-) -> Result<Vec<AlignmentBucket>> {
-    let reference_count = header.reference_sequences().len();
-    // Coordinate order starts with the reference ID. Partition during alignment
-    // so sorting and emitting each contig only touches its own records.
-    let mut buckets: Vec<_> = (0..=reference_count)
-        .map(|_| AlignmentBucket::default())
+) -> Result<AlignmentBatch> {
+    let lengths: Vec<_> = header
+        .reference_sequences()
+        .values()
+        .map(|sequence| usize::from(sequence.length()) as u64)
         .collect();
-    let mut encoded = bam::io::Writer::from(Vec::new());
-    let mut record = sam::Record::default();
+    let mut result = AlignmentBatch::new(header);
+    let mut bases = Vec::new();
+    let mut qualities = Vec::new();
+    let mut cigar = Vec::new();
     for batch in batches {
-        for lines in batch {
-            let mut reader = sam::io::Reader::new(lines.as_bytes());
-            while reader.read_record(&mut record)? != 0 {
-                if retain_alignment(&record, clip)? {
-                    let reference = record.reference_sequence_id(header).transpose()?;
-                    let start = record.alignment_start().transpose()?.map(usize::from);
-                    let end = record.alignment_end().transpose()?.map(usize::from);
-                    let flags = sam::alignment::Record::flags(&record)?;
-                    encoded.get_mut().clear();
-                    encoded.write_alignment_record(header, &record)?;
-                    buckets[reference.unwrap_or(reference_count)].push(
-                        encoded.get_ref(),
-                        start,
-                        end,
-                        flags,
-                    )?;
+        for read in batch {
+            for alignment in read.alignments() {
+                let flags = sam::alignment::record::Flags::from(alignment.flags);
+                let Some(reference) = alignment.reference else {
+                    continue;
+                };
+                if flags.is_secondary()
+                    || !retain_typed_alignment(alignment, lengths[reference], clip)
+                {
+                    continue;
                 }
+                cigar.clear();
+                let mut reference_span = 0;
+                for &word in &alignment.cigar {
+                    let kind = match word & 0xf {
+                        0 => Kind::Match,
+                        1 => Kind::Insertion,
+                        2 => Kind::Deletion,
+                        3 => Kind::SoftClip,
+                        4 => Kind::HardClip,
+                        _ => anyhow::bail!("unexpected BWA-MEM2 CIGAR operation"),
+                    };
+                    let len = (word >> 4) as usize;
+                    if kind.consumes_reference() {
+                        reference_span += len;
+                    }
+                    cigar.push(Op::new(kind, len));
+                }
+                read.write_read(alignment, &mut bases, &mut qualities);
+                result.push(
+                    reference,
+                    PileupRead {
+                        flags,
+                        start: i32::try_from(alignment.start)?,
+                        end: i32::try_from(alignment.start + reference_span - 1)?,
+                        insert: alignment.template_length,
+                        mapq: i64::from(alignment.mapq),
+                        same_reference: Some(reference) == alignment.mate_reference,
+                        cigar: &cigar,
+                        bases: &bases,
+                        qualities: &qualities,
+                    },
+                )?;
             }
         }
     }
-    Ok(buckets)
+    Ok(result)
+}
+
+fn retain_typed_alignment(
+    alignment: &bwa::mem_api::MemAlignment,
+    reference_length: u64,
+    clip: &ClipFilter,
+) -> bool {
+    let mut operations = alignment.cigar.as_slice();
+    let take_clip = |operations: &mut &[u32], code, end| {
+        let word = if end {
+            operations.last()
+        } else {
+            operations.first()
+        };
+        match word {
+            Some(&word) if word & 0xf == code => {
+                *operations = if end {
+                    &operations[..operations.len() - 1]
+                } else {
+                    &operations[1..]
+                };
+                u64::from(word >> 4)
+            }
+            _ => 0,
+        }
+    };
+    let left = take_clip(&mut operations, 4, false) + take_clip(&mut operations, 3, false);
+    let right = take_clip(&mut operations, 4, true) + take_clip(&mut operations, 3, true);
+    clip.keep_clip_lengths(
+        reference_length,
+        alignment.start as u64,
+        alignment.sequence_len().max(1),
+        left,
+        right,
+    )
 }
 
 fn mate_name(name: &[u8]) -> &[u8] {
