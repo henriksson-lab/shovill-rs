@@ -1,10 +1,13 @@
-use crate::{Assemble, Assembler, available_cpus, fastq, polish, process::Tools, trim};
+use crate::{
+    Assemble, Assembler, IntermediateStorage, available_cpus, fastq, memory, polish,
+    process::Tools, trim,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use noodles::fasta;
 use regex::Regex;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
@@ -31,6 +34,20 @@ pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
     let half_ram = ram / 2;
     let outdir = output_directory(&opts.outdir, opts.force)?;
     let tools = Tools::new(tools_dir, &outdir)?;
+    if opts.intermediate_storage == IntermediateStorage::Memory {
+        ensure!(
+            matches!(opts.assembler, Assembler::Skesa) && opts.opts.is_none(),
+            "memory storage requires the default SKESA backend without --opts"
+        );
+        ensure!(!opts.keepfiles, "--keepfiles requires disk storage");
+        ensure!(
+            opts.nocorr || opts.aligner == "bwa-mem2-rs",
+            "memory storage requires the built-in BWA-MEM2 aligner"
+        );
+        return assemble(
+            &opts, &tools, &outdir, None, &reads, cpus, ram, half_ram, &naming,
+        );
+    }
     let tmp_parent = if opts.keepfiles {
         &outdir
     } else {
@@ -42,7 +59,15 @@ pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
     let working = work.path().canonicalize()?;
     tools.log(format_args!("Working directory {}", working.display()))?;
     let result = assemble(
-        &opts, &tools, &outdir, &working, &reads, cpus, ram, half_ram, &naming,
+        &opts,
+        &tools,
+        &outdir,
+        Some(&working),
+        &reads,
+        cpus,
+        ram,
+        half_ram,
+        &naming,
     );
     if opts.keepfiles {
         tools.log(format_args!(
@@ -71,13 +96,14 @@ fn assemble(
     opts: &Assemble,
     tools: &Tools,
     outdir: &Path,
-    work: &Path,
+    work: Option<&Path>,
     reads: &[PathBuf; 2],
     cpus: usize,
     ram: usize,
     half_ram: usize,
     naming: &ContigNaming<'_>,
 ) -> Result<()> {
+    tools.log("Reading input statistics")?;
     let r1 = fastq::stats(&reads[0])?;
     let r2 = fastq::stats(&reads[1])?;
     ensure!(
@@ -96,19 +122,47 @@ fn assemble(
     ))?;
     let genome_size = match opts.gsize.as_deref().map(parse_genome_size).transpose()? {
         Some(size) if size > 0 => size,
-        _ => estimate_genome_size(tools, &reads[0], work, cpus, half_ram, opts.keepfiles)?,
+        _ => estimate_genome_size(
+            tools,
+            &reads[0],
+            work.unwrap_or(outdir),
+            cpus,
+            half_ram,
+            opts.keepfiles,
+            work.is_none(),
+        )?,
     };
     let original_depth = bases / genome_size;
     tools.log(format_args!(
         "Genome size {genome_size} bp; estimated depth {original_depth}x"
     ))?;
+    let mut fraction = (opts.depth > 0 && original_depth as f64 > opts.depth as f64 * 1.1)
+        .then(|| format!("{:.4}", opts.depth as f64 / original_depth as f64).parse::<f64>())
+        .transpose()?;
+    let minlen = if opts.minlen == 0 {
+        min_len / 2
+    } else {
+        opts.minlen
+    };
+    let Some(work) = work else {
+        return memory::assemble(memory::Input {
+            opts,
+            tools,
+            outdir,
+            reads,
+            cpus,
+            ram,
+            naming,
+            genome_size,
+            fraction,
+            max_len,
+            minlen,
+        });
+    };
     let mut inputs = [reads[0].as_path(), reads[1].as_path()];
     let sampled = [work.join("R1.sub.fq.gz"), work.join("R2.sub.fq.gz")];
     let prepared = [work.join("R1.fq.gz"), work.join("R2.fq.gz")];
     let output = [prepared[0].as_path(), prepared[1].as_path()];
-    let mut fraction = (opts.depth > 0 && original_depth as f64 > opts.depth as f64 * 1.1)
-        .then(|| format!("{:.4}", opts.depth as f64 / original_depth as f64).parse::<f64>())
-        .transpose()?;
     let log_sample = |count, factor| {
         tools.log(format_args!(
             "Subsampled to {count} read pairs at proportion {factor:.4}"
@@ -236,16 +290,12 @@ fn assemble(
         (polished.fasta.as_path(), Some(polished.changes.as_path()))
     };
 
-    let minlen = if opts.minlen == 0 {
-        min_len / 2
-    } else {
-        opts.minlen
-    };
     let final_fasta = work.join("contigs.fa");
+    let changes = changes_path.map(fs::read_to_string).transpose()?;
     summarize(
-        fasta_path,
-        changes_path,
-        &final_fasta,
+        BufReader::new(File::open(fasta_path)?),
+        changes.as_deref(),
+        BufWriter::new(File::create(&final_fasta)?),
         naming,
         assembler_name,
         minlen,
@@ -294,6 +344,7 @@ fn estimate_genome_size(
     cpus: usize,
     ram: usize,
     keepfiles: bool,
+    in_memory: bool,
 ) -> Result<u64> {
     use kmc::kmc_core::{
         runner_run_stage1, runner_run_stage2, runner_runner, stage1_params, stage2_params,
@@ -311,13 +362,14 @@ fn estimate_genome_size(
         input_files: vec![path(r1)?],
         tmp_path: path(work)?,
         kmer_len: 21,
+        ram_only_mode: in_memory,
         n_threads,
         max_ram_gb,
         ..Default::default()
     };
     let mut stage2 = stage2_params {
         max_ram_gb,
-        strict_memory_mode: true,
+        strict_memory_mode: !in_memory,
         cutoff_min: 10,
         output_file_name: path(&work.join("genome-size"))?,
         without_output: !keepfiles,
@@ -443,43 +495,13 @@ impl BackendInputs<'_> {
         .map_err(|error| anyhow!(error))
         .context("loading SKESA reads")?;
         let reads = std::mem::take(input.reads_mut());
-        let params = skesa::assembler::AssemblerParams {
+        write_skesa_draft(
+            &reads,
+            BufWriter::new(File::create(draft)?),
+            tools,
             ncores,
-            memory_gb: self.ram,
-            retain_all_iterations: false,
-            retain_all_graphs: false,
-            ..Default::default()
-        };
-        let raw_kmers: usize = reads
-            .iter()
-            .map(|pair| pair[0].kmer_num(params.min_kmer) + pair[1].kmer_num(params.min_kmer))
-            .sum();
-        ensure!(
-            raw_kmers > 0,
-            "reads are too short for SKESA's minimum k-mer length"
-        );
-        skesa::sorted_counter::sorted_counter_plan(
-            raw_kmers,
-            reads.len(),
-            params.min_kmer,
             self.ram,
-        )
-        .map_err(|error| anyhow!(error))?;
-
-        let result = skesa::assembler::run_assembly_with_output(&reads, &params, &[], &log);
-        let mut fasta = BufWriter::new(File::create(draft)?);
-        if let Some((kmer_len, kmers)) = result.graphs.first() {
-            skesa::contig_output::write_contigs_with_abundance(
-                &mut fasta,
-                &result.contigs,
-                kmers,
-                *kmer_len,
-                1,
-            )?;
-        } else {
-            skesa::contig_output::write_contigs(&mut fasta, &result.contigs, 1)?;
-        }
-        fasta.flush()?;
+        )?;
         Ok(reads)
     }
 
@@ -524,6 +546,48 @@ impl BackendInputs<'_> {
         .find(|path| path.is_file());
         Ok((dir.join("contigs.fasta"), graph, "spades"))
     }
+}
+
+pub(crate) fn write_skesa_draft(
+    reads: &[skesa::reads_getter::ReadPair],
+    mut fasta: impl Write,
+    tools: &Tools,
+    ncores: usize,
+    ram: usize,
+) -> Result<()> {
+    let log = skesa::output::SharedWriterOutput::new(tools.log_file()?);
+    let params = skesa::assembler::AssemblerParams {
+        ncores,
+        memory_gb: ram,
+        retain_all_iterations: false,
+        retain_all_graphs: false,
+        ..Default::default()
+    };
+    let raw_kmers: usize = reads
+        .iter()
+        .map(|pair| pair[0].kmer_num(params.min_kmer) + pair[1].kmer_num(params.min_kmer))
+        .sum();
+    ensure!(
+        raw_kmers > 0,
+        "reads are too short for SKESA's minimum k-mer length"
+    );
+    skesa::sorted_counter::sorted_counter_plan(raw_kmers, reads.len(), params.min_kmer, ram)
+        .map_err(|error| anyhow!(error))?;
+
+    let result = skesa::assembler::run_assembly_with_output(reads, &params, &[], &log);
+    if let Some((kmer_len, kmers)) = result.graphs.first() {
+        skesa::contig_output::write_contigs_with_abundance(
+            &mut fasta,
+            &result.contigs,
+            kmers,
+            *kmer_len,
+            1,
+        )?;
+    } else {
+        skesa::contig_output::write_contigs(&mut fasta, &result.contigs, 1)?;
+    }
+    fasta.flush()?;
+    Ok(())
 }
 
 fn spades_kmers(explicit: Option<&str>, avg_len: usize) -> Result<String> {
@@ -579,7 +643,7 @@ fn publish(source: &Path, outdir: &Path, name: &str, inputs: &[PathBuf]) -> Resu
     Ok(())
 }
 
-struct ContigNaming<'a> {
+pub(crate) struct ContigNaming<'a> {
     prefix: &'a str,
     suffix: &'a str,
     width: usize,
@@ -621,10 +685,10 @@ impl<'a> ContigNaming<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn summarize(
-    input: &Path,
-    changes: Option<&Path>,
-    output: &Path,
+pub(crate) fn summarize(
+    input: impl BufRead,
+    changes: Option<&str>,
+    mut fasta: impl Write,
     naming: &ContigNaming<'_>,
     assembler: &str,
     minlen: usize,
@@ -633,8 +697,8 @@ fn summarize(
     tools: &Tools,
 ) -> Result<()> {
     let mut changes_by_name = HashMap::<String, usize>::new();
-    if let Some(path) = changes {
-        for line in fs::read_to_string(path)?.lines() {
+    if let Some(changes) = changes {
+        for line in changes.lines() {
             if let Some((id, _)) = line
                 .split_whitespace()
                 .nth(1)
@@ -645,10 +709,9 @@ fn summarize(
         }
     }
     let coverage = Regex::new(r"(?:multi=|cov_|Contig_[0-9]+_)([0-9]+(?:\.[0-9]+)?)")?;
-    let mut reader = fasta::io::Reader::new(BufReader::new(File::open(input)?));
+    let mut reader = fasta::io::Reader::new(input);
     let mut contigs: Vec<_> = reader.records().collect::<std::io::Result<_>>()?;
     contigs.sort_by_key(|a| std::cmp::Reverse(a.sequence().len()));
-    let mut fasta = BufWriter::new(File::create(output)?);
     let date = chrono::Local::now().format("%Y%m%d");
     let version = env!("CARGO_PKG_VERSION");
     let mut lengths = Vec::new();

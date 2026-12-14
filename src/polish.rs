@@ -3,8 +3,10 @@ use crate::{
     samclip::{ClipFilter, require_reference_name},
 };
 use anyhow::{Context, Result, ensure};
+use noodles::sam::alignment::Record as _;
 use noodles::sam::alignment::io::Write as _;
-use noodles::{bam, bgzf, fasta, sam};
+use noodles::{bam, bgzf, csi, fasta, sam};
+use shovill_rs::fastq::ReadPair;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::num::NonZeroUsize;
@@ -91,17 +93,7 @@ pub fn run(tools: &Tools, opts: &PolishOptions<'_>) -> Result<Polished> {
         "Polishing assembly with Pilon ({} pileup workers)",
         opts.pilon_workers
     ))?;
-    let config = pilon::pilon::Config::new(
-        pilon::pilon::Options {
-            minmq: 60,
-            minqual: 3,
-            mindepth: 0.25,
-            fix: vec!["bases".into()],
-            changes: true,
-            ..Default::default()
-        },
-        Vec::new(),
-    )?;
+    let config = pilon_config()?;
     let mut inputs = [pilon::bam_file::BamFile::new(
         sorted,
         pilon::bam_file::BamType::Frags,
@@ -122,6 +114,170 @@ pub fn run(tools: &Tools, opts: &PolishOptions<'_>) -> Result<Polished> {
     Ok(Polished { fasta, changes })
 }
 
+fn pilon_config() -> std::io::Result<pilon::pilon::Config> {
+    pilon::pilon::Config::new(
+        pilon::pilon::Options {
+            minmq: 60,
+            minqual: 3,
+            mindepth: 0.25,
+            fix: vec!["bases".into()],
+            changes: true,
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+}
+
+pub(crate) fn in_memory(
+    reference: &[u8],
+    pairs: &[ReadPair],
+    threads: usize,
+    workers: NonZeroUsize,
+    tools: &Tools,
+) -> Result<pilon::pilon::PolishedGenome> {
+    use bwa::mem_api::{MemAligner, MemReadPair};
+    use csi::binning_index::{
+        Indexer,
+        index::reference_sequence::{bin::Chunk, index::BinnedIndex},
+    };
+    tools.log("Indexing the polishing reference in memory")?;
+    let mut aligner =
+        MemAligner::from_fasta(reference, threads).map_err(|error| anyhow::anyhow!(error))?;
+    aligner.set_intra_contig_preset();
+    let header_text = format!(
+        "@HD\tVN:1.6\tSO:coordinate\n{}",
+        aligner
+            .sam_header()
+            .map_err(|error| anyhow::anyhow!(error))?
+    );
+    let header = header_text.parse::<sam::Header>()?;
+    let lengths = fasta::fai::Index::from(
+        header
+            .reference_sequences()
+            .iter()
+            .map(|(name, sequence)| {
+                fasta::fai::Record::new(
+                    name.clone(),
+                    usize::from(sequence.length()) as u64,
+                    0,
+                    0,
+                    0,
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let clip = ClipFilter::new(&lengths, 5);
+    tools.log("Aligning reads with BWA-MEM2 in memory")?;
+    let mut records = Vec::new();
+    let mut record = sam::Record::default();
+    let mut consume = |lines: &str| -> std::result::Result<(), String> {
+        (|| -> Result<()> {
+            let mut reader = sam::io::Reader::new(lines.as_bytes());
+            while reader.read_record(&mut record)? != 0 {
+                if retain_alignment(&record, &clip)? {
+                    let reference = record.reference_sequence_id(&header).transpose()?;
+                    let start = record.alignment_start().transpose()?.map_or(0, usize::from);
+                    let reverse = sam::alignment::Record::flags(&record)?.is_reverse_complemented();
+                    let key = (reference.unwrap_or(usize::MAX), start, reverse);
+                    records.push((key, std::mem::take(&mut record)));
+                }
+            }
+            Ok(())
+        })()
+        .map_err(|error| format!("{error:#}"))
+    };
+    let mut batch = Vec::new();
+    let mut bases = 0u64;
+    let limit = aligner.batch_bases();
+    for [first, second] in pairs {
+        let name = mate_name(first.name());
+        ensure!(
+            name == mate_name(second.name()),
+            "polishing mate names do not match"
+        );
+        batch.push(MemReadPair {
+            name: std::str::from_utf8(name)?,
+            r1: first.sequence(),
+            q1: first.quality_scores(),
+            r2: second.sequence(),
+            q2: second.quality_scores(),
+        });
+        bases += (first.sequence().len() + second.sequence().len()) as u64;
+        if bases >= limit {
+            aligner
+                .align_pairs_into(&batch, &mut consume)
+                .map_err(|error| anyhow::anyhow!(error))?;
+            batch.clear();
+            bases = 0;
+        }
+    }
+    aligner
+        .align_pairs_into(&batch, &mut consume)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    drop(aligner);
+
+    tools.log("Sorting and indexing polishing alignments in memory")?;
+    // The strand tie-break matches coordinate sorting in SAMtools.
+    records.sort_by_key(|(key, _)| *key);
+    let mut bam = bam::io::Writer::new(Vec::new());
+    bam.write_header(&header)?;
+    let mut indexer = Indexer::<BinnedIndex>::new(14, 6);
+    for (_, record) in records {
+        let start = bam.get_ref().virtual_position();
+        bam.write_alignment_record(&header, &record)?;
+        let end = bam.get_ref().virtual_position();
+        let context = match (
+            record.reference_sequence_id(&header).transpose()?,
+            record.alignment_start().transpose()?,
+            record.alignment_end().transpose()?,
+        ) {
+            (Some(id), Some(start), Some(end)) => Some((
+                id,
+                start,
+                end,
+                !sam::alignment::Record::flags(&record)?.is_unmapped(),
+            )),
+            _ => None,
+        };
+        indexer.add_record(context, Chunk::new(start, end))?;
+    }
+    bam.try_finish()?;
+    let mut input = [pilon::bam_file::BamFile::from_bytes(
+        "Shovill in-memory alignments",
+        bam.into_inner().into_inner().into(),
+        indexer.build(header.reference_sequences().len()),
+        pilon::bam_file::BamType::Frags,
+        pilon::bam_file::ReadType::Short,
+    )?];
+    tools.log(format_args!(
+        "Polishing assembly with Pilon ({workers} pileup workers)"
+    ))?;
+    let config = pilon_config()?;
+    let mut genome = pilon::genome_file::GenomeFile::from_fasta(reference, &config)?;
+    let mut fasta = Vec::new();
+    let mut changes = Vec::new();
+    genome.polish_into_with_workers(&mut input, &config, &mut fasta, &mut changes, workers)?;
+    Ok(pilon::pilon::PolishedGenome { fasta, changes })
+}
+
+fn mate_name(name: &[u8]) -> &[u8] {
+    match name {
+        [rest @ .., b'/', suffix] if !rest.is_empty() && suffix.is_ascii_digit() => rest,
+        _ => name,
+    }
+}
+
+fn retain_alignment(record: &sam::Record, clip: &ClipFilter) -> Result<bool> {
+    let cigar = record.cigar();
+    if !ClipFilter::clipped(cigar.as_ref()) {
+        return Ok(true);
+    }
+    let name = require_reference_name(record.reference_sequence_name().map(AsRef::as_ref))?;
+    let start = record.alignment_start().transpose()?.map_or(0, usize::from) as u64;
+    // Perl's length("*") is one for an absent SAM SEQ.
+    clip.keep_clipped(cigar.as_ref(), name, start, record.sequence().len().max(1))
+}
+
 fn write_filtered_bam(input: impl BufRead, output: &Path, clip: &ClipFilter) -> Result<()> {
     let mut reader = sam::io::Reader::new(input);
     let header = reader.read_header().context("reading SAM header")?;
@@ -136,14 +292,8 @@ fn write_filtered_bam(input: impl BufRead, output: &Path, clip: &ClipFilter) -> 
     writer.write_header(&header)?;
     let mut record = sam::Record::default();
     while reader.read_record(&mut record)? != 0 {
-        let cigar = record.cigar();
-        if ClipFilter::clipped(cigar.as_ref()) {
-            let name = require_reference_name(record.reference_sequence_name().map(AsRef::as_ref))?;
-            let start = record.alignment_start().transpose()?.map_or(0, usize::from) as u64;
-            // Perl's length("*") is one for an absent SAM SEQ.
-            if !clip.keep_clipped(cigar.as_ref(), name, start, record.sequence().len().max(1))? {
-                continue;
-            }
+        if !retain_alignment(&record, clip)? {
+            continue;
         }
         writer.write_alignment_record(&header, &record)?;
     }

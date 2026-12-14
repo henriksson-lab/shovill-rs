@@ -1,3 +1,4 @@
+mod memory;
 mod pipeline;
 mod polish;
 mod process;
@@ -42,6 +43,12 @@ enum Assembler {
     Spades,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum IntermediateStorage {
+    Disk,
+    Memory,
+}
+
 #[derive(Args)]
 struct Assemble {
     #[arg(long = "R1")]
@@ -79,6 +86,10 @@ struct Assemble {
     force: bool,
     #[arg(long)]
     keepfiles: bool,
+    /// Where to keep intermediate data. Memory mode is available for default SKESA assembly.
+    #[arg(long, default_value = "disk")]
+    intermediate_storage: IntermediateStorage,
+
     #[arg(long)]
     trim: bool,
     #[arg(long)]

@@ -40,10 +40,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update
-      - name: Install native SAMtools
+      - name: Install SAMtools and strace
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends samtools
+          sudo apt-get install -y --no-install-recommends samtools strace
       - name: Build fixture tools
         run: bash tests/build_skesa_fixture_tools.sh "$RUNNER_TEMP/shovill-fixture"
       - name: Run and verify the fixture
@@ -55,6 +55,7 @@ jobs:
             --outdir fixture-skesa --depth 25 --trim --cpus 2 --ram 8 --keepfiles \
             --pilon-workers 2
           python3 -B tests/check_skesa_fixture.py fixture-skesa
+          bash tests/check_memory_fixture.sh target/release/shovill-rs fixture-skesa fixture-memory
       - name: Print workflow log on failure
         if: failure()
         run: |

@@ -94,6 +94,39 @@ pub fn sample_and_trim(
     Ok(count)
 }
 
+pub fn memory(pairs: &mut Vec<ReadPair>, pool: &rayon::ThreadPool) -> Result<()> {
+    let trimmer = Trimmer::new(steps()?);
+    let mut batch = Vec::with_capacity(BATCH_SIZE);
+    let mut outcomes = Vec::with_capacity(BATCH_SIZE);
+    let mut keep = Vec::with_capacity(pairs.len());
+    let mut headers = [String::new(), String::new()];
+    for chunk in pairs.chunks_mut(BATCH_SIZE) {
+        for (i, pair) in chunk.iter().enumerate() {
+            fill_pair(&mut batch, i, pair, &mut headers)?;
+        }
+        trimmer
+            .trim_pairs_with_pool(&mut batch[..chunk.len()], &mut outcomes, pool)
+            .map_err(|error| anyhow!(error))
+            .context("Trimmomatic read trimming")?;
+        for ((pair, reads), &status) in chunk.iter_mut().zip(&batch).zip(&outcomes) {
+            keep.push(status == PairStatus::Both);
+            if status == PairStatus::Both {
+                for (raw, trimmed) in pair.iter_mut().zip(reads) {
+                    raw.sequence_mut().clear();
+                    raw.sequence_mut().extend_from_slice(trimmed.bases());
+                    raw.quality_scores_mut().clear();
+                    for &value in trimmed.qualities() {
+                        raw.quality_scores_mut().push(u8::try_from(value)?);
+                    }
+                }
+            }
+        }
+    }
+    let mut keep = keep.into_iter();
+    pairs.retain(|_| keep.next().unwrap_or(false));
+    Ok(())
+}
+
 fn fill_pair(
     batch: &mut Vec<[Record; 2]>,
     slot: usize,

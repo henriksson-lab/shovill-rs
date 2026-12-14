@@ -124,6 +124,14 @@ and sequence as SeqKit. In a normal run, selected reads go directly to
 trimming or to the prepared FASTQ files. Use `--keepfiles` to save a separate
 copy of the sampled reads. Read statistics and assembly summaries run in Rust.
 
+Use `--intermediate-storage memory` to run the default SKESA assembly and
+polishing workflow in one process. It reads the input FASTQs and writes the
+final FASTA, GFA, correction report, and log. It keeps sampled reads, the draft,
+the BWA-MEM2 reference index, and the sorted alignment and index in memory.
+Disk storage is the default and supports `--keepfiles`, SPAdes, and custom
+SKESA `--opts`. Memory storage can use more RAM than disk storage. `--ram`
+configures the individual tools' budgets.
+
 The output directory contains `contigs.fa`, the assembler graph when
 available, `shovill.corrections` after polishing, and `shovill.log`. Use
 `--keepfiles` to retain the working directory and intermediate files. Use
@@ -181,7 +189,9 @@ python3 tests/compare_shovill_fixture.py upstream-output fixture-skesa
 ### SKESA regression in CI
 
 The Linux CI job builds the pinned BWA-MEM2 executable and uses native
-SAMtools for BAM sorting and indexing. The linked SKESA backend reuses the
+SAMtools for the disk-backed fixture. It also compares the memory workflow's
+final files byte for byte and checks with `strace` that the workflow starts
+no subprocesses and writes only the final outputs and log. The linked SKESA backend reuses the
 same packed reads for assembly and graph construction. On Linux, run
 `bash tests/build_skesa_fixture_tools.sh /path/to/new-directory` to prepare
 the same executable set locally, then pass its `bin` directory as `--tools-dir`.

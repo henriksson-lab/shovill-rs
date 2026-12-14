@@ -120,6 +120,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "bwa-mem2-pure-rs"
+version = "0.2.2"
+source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=a786231a67fea607d9dc086654ff5826e9f4602b#a786231a67fea607d9dc086654ff5826e9f4602b"
+dependencies = [
+ "cpu-time",
+ "flate2",
+ "libc",
+ "rayon",
+]
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -216,6 +227,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "cpu-time"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9e393a7668fe1fad3075085b86c781883000b4ede868f43627b34a87c8b7ded"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -295,7 +316,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "flash-rs"
 version = "1.2.11"
-source = "git+https://github.com/henriksson-lab/flash-rs.git?rev=d01bc79685f63d76ab0fadb1b627340611e69fe2#d01bc79685f63d76ab0fadb1b627340611e69fe2"
+source = "git+https://github.com/henriksson-lab/flash-rs.git?rev=09bd57de6702004f4e6b0547d68ef7b1214e38f9#09bd57de6702004f4e6b0547d68ef7b1214e38f9"
 dependencies = [
  "crossbeam-channel",
  "flate2",
@@ -493,7 +514,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "lighter-rs"
 version = "1.1.3"
-source = "git+https://github.com/henriksson-lab/lighter-rs.git?rev=2a4ee617d518e5f56fb5bf6db1c09d232a28047a#2a4ee617d518e5f56fb5bf6db1c09d232a28047a"
+source = "git+https://github.com/henriksson-lab/lighter-rs.git?rev=a742c8c0063bd1d154e73273b74e056a2dd23f4e#a742c8c0063bd1d154e73273b74e056a2dd23f4e"
 dependencies = [
  "chrono",
  "flate2",
@@ -803,6 +824,7 @@ name = "shovill-rs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bwa-mem2-pure-rs",
  "chrono",
  "clap",
  "flash-rs",
@@ -828,7 +850,7 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "skesa-rs"
 version = "0.4.0"
-source = "git+https://github.com/henriksson-lab/skesa-rs.git?rev=f6c932f21d9fea80cc4731408ca827091d4dbb62#f6c932f21d9fea80cc4731408ca827091d4dbb62"
+source = "git+https://github.com/henriksson-lab/skesa-rs.git?rev=7474b6191fd6c5f3faa1cf2e56f39b38e4ccd1ca#7474b6191fd6c5f3faa1cf2e56f39b38e4ccd1ca"
 dependencies = [
  "flate2",
  "noodles",
@@ -949,6 +971,28 @@ checksum = "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "winapi"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+dependencies = [
+ "winapi-i686-pc-windows-gnu",
+ "winapi-x86_64-pc-windows-gnu",
+]
+
+[[package]]
+name = "winapi-i686-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
+name = "winapi-x86_64-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows-core"
