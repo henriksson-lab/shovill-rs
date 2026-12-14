@@ -1,5 +1,6 @@
-use crate::fastq::{self, PairedReader, ReadPair};
+use crate::fastq::{self, PairedReader};
 use anyhow::{Context, Result, anyhow, ensure};
+use shovill_rs::read_batch::{PairBatch, ReadView};
 use std::path::Path;
 use trimmomatic::{
     Options,
@@ -76,7 +77,12 @@ pub fn sample_and_trim(
         Ok(())
     };
     let count = reads.sample(fraction, |pair| {
-        fill_pair(&mut batch, buffered, pair, &mut headers)?;
+        fill_pair(
+            &mut batch,
+            buffered,
+            pair.each_ref().map(ReadView::from),
+            &mut headers,
+        )?;
         buffered += 1;
         if buffered == BATCH_SIZE {
             process(&mut batch)?;
@@ -94,65 +100,76 @@ pub fn sample_and_trim(
     Ok(count)
 }
 
-pub fn memory(pairs: &mut Vec<ReadPair>, pool: &rayon::ThreadPool) -> Result<()> {
+pub fn memory(pairs: PairBatch, pool: &rayon::ThreadPool) -> Result<PairBatch> {
     let trimmer = Trimmer::new(steps()?);
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let mut outcomes = Vec::with_capacity(BATCH_SIZE);
-    let mut keep = Vec::with_capacity(pairs.len());
     let mut headers = [String::new(), String::new()];
-    for chunk in pairs.chunks_mut(BATCH_SIZE) {
-        for (i, pair) in chunk.iter().enumerate() {
-            fill_pair(&mut batch, i, pair, &mut headers)?;
-        }
-        trimmer
-            .trim_pairs_with_pool(&mut batch[..chunk.len()], &mut outcomes, pool)
-            .map_err(|error| anyhow!(error))
-            .context("Trimmomatic read trimming")?;
-        for ((pair, reads), &status) in chunk.iter_mut().zip(&batch).zip(&outcomes) {
-            keep.push(status == PairStatus::Both);
-            if status == PairStatus::Both {
-                for (raw, trimmed) in pair.iter_mut().zip(reads) {
-                    raw.sequence_mut().clear();
-                    raw.sequence_mut().extend_from_slice(trimmed.bases());
-                    raw.quality_scores_mut().clear();
-                    for &value in trimmed.qualities() {
-                        raw.quality_scores_mut().push(u8::try_from(value)?);
+    let mut quality = [Vec::new(), Vec::new()];
+    let mut trimmed = PairBatch::default();
+    for chunk in pairs.into_chunks() {
+        let mut input = chunk.iter();
+        let mut views = Vec::with_capacity(BATCH_SIZE);
+        loop {
+            views.clear();
+            views.extend(input.by_ref().take(BATCH_SIZE));
+            if views.is_empty() {
+                break;
+            }
+            for (i, &pair) in views.iter().enumerate() {
+                fill_pair(&mut batch, i, pair, &mut headers)?;
+            }
+            trimmer
+                .trim_pairs_with_pool(&mut batch[..views.len()], &mut outcomes, pool)
+                .map_err(|error| anyhow!(error))
+                .context("Trimmomatic read trimming")?;
+            for ((raw, reads), &status) in views.iter().zip(&batch).zip(&outcomes) {
+                if status != PairStatus::Both {
+                    continue;
+                }
+                for (bytes, read) in quality.iter_mut().zip(reads) {
+                    bytes.clear();
+                    for &value in read.qualities() {
+                        bytes.push(u8::try_from(value)?);
                     }
                 }
+                trimmed.push([0, 1].map(|i| ReadView {
+                    sequence: reads[i].bases(),
+                    quality_scores: &quality[i],
+                    ..raw[i]
+                }))?;
             }
         }
     }
-    let mut keep = keep.into_iter();
-    pairs.retain(|_| keep.next().unwrap_or(false));
-    Ok(())
+    Ok(trimmed)
 }
 
 fn fill_pair(
     batch: &mut Vec<[Record; 2]>,
     slot: usize,
-    pair: &ReadPair,
+    pair: [ReadView<'_>; 2],
     headers: &mut [String; 2],
 ) -> Result<()> {
     // Match the FASTQ writer's normalization in the saved sampling path.
     for (header, read) in headers.iter_mut().zip(pair) {
         header.clear();
-        header.push_str(std::str::from_utf8(read.name())?);
-        if !read.description().is_empty() {
+        header.push_str(std::str::from_utf8(read.name)?);
+        if !read.description.is_empty() {
             header.push(' ');
-            header.push_str(std::str::from_utf8(read.description())?);
+            header.push_str(std::str::from_utf8(read.description)?);
         }
     }
     if let Some(records) = batch.get_mut(slot) {
         for ((record, read), header) in records.iter_mut().zip(pair).zip(headers) {
-            record.reset_fastq(header, read.sequence(), "", read.quality_scores(), 33)?;
+            record.reset_fastq(header, read.sequence, "", read.quality_scores, 33)?;
         }
     } else {
         let make = |i: usize| {
             Record::from_fastq(
                 headers[i].clone(),
-                pair[i].sequence().to_vec(),
+                pair[i].sequence.to_vec(),
                 String::new(),
-                pair[i].quality_scores(),
+                pair[i].quality_scores,
                 33,
             )
         };

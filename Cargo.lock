@@ -122,7 +122,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bwa-mem2-pure-rs"
 version = "0.2.2"
-source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=a786231a67fea607d9dc086654ff5826e9f4602b#a786231a67fea607d9dc086654ff5826e9f4602b"
+source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=7c8496272f44c7fd3ceecf08a8003eaf3281af7e#7c8496272f44c7fd3ceecf08a8003eaf3281af7e"
 dependencies = [
  "cpu-time",
  "flate2",

@@ -9,7 +9,7 @@ repository = "https://github.com/henriksson-lab/shovill-rs"
 cli = [
     "dep:bwa", "dep:chrono", "dep:clap", "dep:flash", "dep:kmc", "dep:lighter", "dep:pilon", "dep:rayon",
     "dep:regex", "dep:shlex", "dep:skesa", "dep:trimmomatic",
-    "noodles/bam", "noodles/bgzf", "noodles/csi", "noodles/fasta", "noodles/sam", "spill",
+    "noodles/bam", "noodles/bgzf", "noodles/csi", "noodles/core", "noodles/fasta", "noodles/sam", "spill",
 ]
 spill = ["dep:tempfile"]
 
@@ -19,7 +19,7 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
-bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "a786231a67fea607d9dc086654ff5826e9f4602b", default-features = false, optional = true }
+bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "7c8496272f44c7fd3ceecf08a8003eaf3281af7e", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive", "env"], optional = true }
 chrono = { version = "0.4", optional = true }
 flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "09bd57de6702004f4e6b0547d68ef7b1214e38f9", optional = true }

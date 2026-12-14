@@ -8,6 +8,7 @@ use crate::{
 use anyhow::{Context, Result, anyhow, ensure};
 use rayon::prelude::*;
 use shovill_rs::fastq::{PairedReader, ReadPair};
+use shovill_rs::read_batch::{PairBatch, ReadView};
 use skesa::reads_getter::ReadsBuilder;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -43,26 +44,27 @@ pub(crate) fn assemble(input: Input<'_>) -> Result<()> {
     tools.log("Keeping intermediates in memory")?;
     let mut source =
         PairedReader::from_readers(fastq::reader(&reads[0])?, fastq::reader(&reads[1])?);
-    let mut prepared = if let Some(fraction) = fraction {
+    let mut prepared = PairBatch::default();
+    if let Some(fraction) = fraction {
         tools.log("Subsampling reads")?;
-        let mut selected = Vec::new();
         let count = source.sample(fraction, |pair| {
-            selected.push(pair.clone());
-            Ok(())
+            prepared.push(pair.each_ref().map(ReadView::from))
         })?;
         ensure!(count > 0, "depth reduction discarded all read pairs");
         tools.log(format_args!(
             "Subsampled to {count} read pairs at proportion {fraction:.4}"
         ))?;
-        selected
     } else {
-        source.read_all()?
-    };
+        let mut pair = ReadPair::default();
+        while source.read_pair(&mut pair)? {
+            prepared.push(pair.each_ref().map(ReadView::from))?;
+        }
+    }
     let cores = cpus.min(crate::available_cpus()).max(1);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(cores).build()?;
     if opts.trim {
         tools.log("Trimming paired reads with Trimmomatic")?;
-        trim::memory(&mut prepared, &pool)?;
+        prepared = trim::memory(prepared, &pool)?;
     }
 
     let packed = packed_reads(&prepared, &input, &pool)?;
@@ -92,7 +94,7 @@ pub(crate) fn assemble(input: Input<'_>) -> Result<()> {
     let (fasta, changes) = if opts.nocorr {
         (draft, None)
     } else {
-        let polished = polish::in_memory(&draft, &prepared, cpus, opts.pilon_workers, tools)?;
+        let polished = polish::in_memory(&draft, prepared, cpus, opts.pilon_workers, tools)?;
         (polished.fasta, Some(polished.changes))
     };
     tools.log("Finalizing assembly outputs")?;
@@ -145,7 +147,7 @@ fn write_output(
 }
 
 fn packed_reads(
-    pairs: &[ReadPair],
+    pairs: &PairBatch,
     input: &Input<'_>,
     pool: &rayon::ThreadPool,
 ) -> Result<Vec<skesa::reads_getter::ReadPair>> {
@@ -153,9 +155,9 @@ fn packed_reads(
     let skip_stitching = input.opts.nostitch;
     let mut packed = ReadsBuilder::new();
     if skip_correction && skip_stitching {
-        for [first, second] in pairs {
+        for [first, second] in pairs.iter() {
             packed
-                .push_pair(first.sequence(), second.sequence())
+                .push_pair(first.sequence, second.sequence)
                 .map_err(|error| anyhow!(error))?;
         }
         return packed
@@ -170,20 +172,16 @@ fn packed_reads(
         Vec::with_capacity(pairs.len()),
         Vec::with_capacity(pairs.len()),
     ];
-    for pair in pairs {
+    for pair in pairs.iter() {
         for (reads, read) in groups.iter_mut().zip(pair) {
-            let mut id = Vec::with_capacity(2 + read.name().len() + read.description().len());
+            let mut id = Vec::with_capacity(2 + read.name.len() + read.description.len());
             id.push(b'@');
-            id.extend_from_slice(read.name());
-            if !read.description().is_empty() {
+            id.extend_from_slice(read.name);
+            if !read.description.is_empty() {
                 id.push(b' ');
-                id.extend_from_slice(read.description());
+                id.extend_from_slice(read.description);
             }
-            reads.push(lighter::Read::new(
-                id,
-                read.sequence(),
-                read.quality_scores(),
-            ));
+            reads.push(lighter::Read::new(id, read.sequence, read.quality_scores));
         }
     }
 
