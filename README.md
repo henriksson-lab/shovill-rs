@@ -1,11 +1,45 @@
 # shovill-rs
 
-A Rust implementation of Shovill's paired-end assembly workflow. It runs SKESA
-with its GFA connector or SPAdes, and supports depth estimation, read sampling,
-trimming, read correction, stitching, and Pilon polishing.
-[Upstream Shovill](https://github.com/tseemann/shovill)
+A Rust implementation of the paired-end assembly workflow from
+[Shovill 1.4.3](https://github.com/tseemann/shovill/tree/9f0e6c72227309f2c95bc7ce22f804b587e84a0e)
+(`9f0e6c7`). It supports SKESA with its GFA connector and SPAdes, with depth
+estimation, read sampling, trimming, read correction, stitching, and Pilon
+polishing.
 
-## Build
+* 2026-12-13 — Switched to the standalone FLASH, Lighter, and Pilon ports.
+
+## About this translation
+
+This experimental, LLM-assisted port aims to reproduce the upstream assembly
+workflow with Rust tools. The standalone programs expose each step for separate
+testing and reuse. Please report discrepancies with the assembler and tool
+versions, the command line, and a small fixture.
+[Henriksson Lab’s Rust translation notes](https://github.com/henriksson-lab/rustification)
+
+## Verification snapshot
+
+On the 50,000-pair Shovill fixture, both workflows estimated 165,326 bp and
+selected the same 13,737 pairs at the requested 25× depth. Trimming and read
+correction matched byte-for-byte after decompression. FLASH produced one
+identical stitched read and the same 13,736 unstitched pairs. Its parallel
+output order differed.
+
+After restoring the upstream automatic maximum k-mer coverage check in
+`skesa-rs`, both SKESA runs selected 63 and produced a byte-identical draft
+FASTA of 14 contigs and 162,748 bp. The Pilon FASTA and all three corrections
+also matched byte-for-byte. The SPAdes backend completed the workflow and
+produced 25 polished contigs totaling 170,178 bp and a GFA.
+
+With paired-read graph filtering enabled, Rust and upstream SKESA produced
+a byte-identical GFA with 34 segments and 40 links. The graph comparison
+also passed on a full workflow rerun with the previously measured genome
+size supplied directly.
+
+For the upstream SKESA comparison, a scratch copy of Shovill 1.4.3 skipped
+installation checks for unused assemblers. The assembly and polishing
+commands ran as supplied by upstream.
+
+## Build and run
 
 ```sh
 cargo build --release --locked
@@ -67,14 +101,13 @@ The clipping filter can also run on its own.
 shovill-rs samclip --ref draft.fa.fai < alignments.sam > filtered.sam
 ```
 
-## Verification
+## Verify against upstream
 
 Run the Rust unit tests with `cargo test --locked`. The `shovill/` directory
-contains a snapshot of the upstream source, adapters, and fixture.
-[Upstream snapshot at `9f0e6c7`](https://github.com/tseemann/shovill/tree/9f0e6c72227309f2c95bc7ce22f804b587e84a0e)
+contains the pinned upstream source, adapters, and fixture.
 
 For an end-to-end fixture run, use the same tool setup as the assembly
-command and run:
+command.
 
 ```sh
 shovill-rs assemble --assembler skesa --R1 shovill/test/R1.fq.gz \
@@ -88,31 +121,12 @@ the polished FASTA and correction list. Compare compressed reads after
 decompression. Upstream parallel FLASH may emit the same pairs in a
 different order. Contig order can also vary on ties.
 
-Compare both output directories with:
+Use the comparison script on both output directories.
 
 ```sh
 python3 tests/compare_shovill_fixture.py upstream-output fixture-skesa
 ```
 
-### Fixture results
+## License
 
-On the 50,000-pair Shovill fixture, both workflows estimated 165,326 bp and
-selected the same 13,737 pairs at the requested 25× depth. Trimming and read
-correction matched byte-for-byte after decompression. FLASH produced one
-identical stitched read and the same 13,736 unstitched pairs. Its parallel
-output order differed.
-
-After restoring the upstream automatic maximum k-mer coverage check in
-`skesa-rs`, both SKESA runs selected 63 and produced a byte-identical draft
-FASTA of 14 contigs and 162,748 bp. The Pilon FASTA and all three corrections
-also matched byte-for-byte. The SPAdes backend completed the workflow and
-produced 25 polished contigs totaling 170,178 bp and a GFA.
-
-With paired-read graph filtering enabled, Rust and upstream SKESA produced
-a byte-identical GFA with 34 segments and 40 links. The graph comparison
-also passed on a full workflow rerun with the previously measured genome
-size supplied directly.
-
-For the upstream SKESA comparison, a scratch copy of Shovill 1.4.3 skipped
-installation checks for unused assemblers. The assembly and polishing
-commands ran as supplied by upstream.
+The upstream Shovill snapshot includes its [license](shovill/LICENSE).
