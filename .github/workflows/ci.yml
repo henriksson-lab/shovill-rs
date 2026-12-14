@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable build --release --locked
+      - run: cargo +stable test --release --locked
+
+  skesa-fixture:
+    name: SKESA integration fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - name: Install native SAMtools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends samtools
+      - name: Build fixture tools
+        run: bash tests/build_skesa_fixture_tools.sh "$RUNNER_TEMP/shovill-fixture"
+      - name: Run and verify the fixture
+        run: |
+          cargo +stable build --release --locked
+          target/release/shovill-rs assemble --assembler skesa \
+            --tools-dir "$RUNNER_TEMP/shovill-fixture/bin" \
+            --R1 shovill/test/R1.fq.gz --R2 shovill/test/R2.fq.gz \
+            --outdir fixture-skesa --depth 25 --trim --cpus 2 --ram 8 --keepfiles
+          python3 -B tests/check_skesa_fixture.py fixture-skesa
+      - name: Print workflow log on failure
+        if: failure()
+        run: |
+          if [ -f fixture-skesa/shovill.log ]; then
+            tail -200 fixture-skesa/shovill.log
+          fi

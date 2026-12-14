@@ -13,6 +13,12 @@ def fastq(path):
         return list(zip(stream, stream, stream, stream, strict=True))
 
 
+def uncombined(directory):
+    first = fastq(directory / "flash.notCombined_1.fastq.gz")
+    second = fastq(directory / "flash.notCombined_2.fastq.gz")
+    return list(zip(first, second, strict=True))
+
+
 def contigs(path):
     translation = bytes.maketrans(b"ACGTRYMKSWBDHVNacgtrymkswbdhvn", b"TGCAYRKMSWVHDBNtgcayrkmswvhdbn")
     for record in path.read_bytes().split(b">")[1:]:
@@ -62,11 +68,6 @@ def main():
     if (upstream / extended).exists() or (work / extended).exists():
         matches.append(compare("FLASH stitched reads", fastq(upstream / extended), fastq(work / extended),
                                allow_reordering=True))
-        def uncombined(directory):
-            first = fastq(directory / "flash.notCombined_1.fastq.gz")
-            second = fastq(directory / "flash.notCombined_2.fastq.gz")
-            return list(zip(first, second, strict=True))
-
         matches.append(compare("FLASH unstitched pairs", uncombined(upstream), uncombined(work),
                                allow_reordering=True))
 

@@ -27,8 +27,7 @@ output order differed.
 After restoring the upstream automatic maximum k-mer coverage check in
 `skesa-rs`, both SKESA runs selected 63 and produced a byte-identical draft
 FASTA of 14 contigs and 162,748 bp. The Pilon FASTA and all three corrections
-also matched byte-for-byte. The SPAdes backend completed the workflow and
-produced 25 polished contigs totaling 170,178 bp and a GFA.
+also matched byte-for-byte.
 
 With paired-read graph filtering enabled, Rust and upstream SKESA produced
 a byte-identical GFA with 34 segments and 40 links. The graph comparison
@@ -38,6 +37,12 @@ size supplied directly.
 For the upstream SKESA comparison, a scratch copy of Shovill 1.4.3 skipped
 installation checks for unused assemblers. The assembly and polishing
 commands ran as supplied by upstream.
+
+On the same fixture, swapping only the assembler between upstream SPAdes
+4.3.0 and Rust SPAdes 4.4.0-dev produced byte-identical draft and polished
+FASTA files and nine identical Pilon corrections. Both runs produced 25
+polished contigs totaling 170,178 bp. All 48 segments, 62 links, and 25 paths
+in the GFA matched. The header recorded each assembler's version.
 
 ## Build and run
 
@@ -126,6 +131,27 @@ Use the comparison script on both output directories.
 ```sh
 python3 tests/compare_shovill_fixture.py upstream-output fixture-skesa
 ```
+
+### SKESA regression in CI
+
+The Linux CI job builds pinned revisions of the KMC, SKESA, BWA-MEM2, FLASH,
+Lighter, and Pilon ports. It uses upstream Trimmomatic 0.39 and Ubuntu's
+SAMtools while the corresponding Rust ports await published revisions.
+`tests/build_skesa_fixture_tools.sh` builds the same tools locally on Linux
+into a new directory. It requires Rust, Git, a JDK, and `samtools` on `PATH`.
+Pass the resulting `bin` directory as `--tools-dir` to the fixture command above.
+
+```sh
+python3 -B tests/check_skesa_fixture.py fixture-skesa
+```
+
+The checker uses hashes from the upstream Shovill 1.4.3 run described in the
+verification snapshot. It checks genome size, sampled and processed reads,
+FLASH output, draft and polished contig sequences, GFA records, and the Pilon
+change report. It ignores gzip encoding and FLASH pair order, keeps mates
+together, and compares contig sequences up to order and strand. To regenerate
+the reference hashes from an upstream run with `--keepfiles`, pass its output
+directory with `--print-upstream`.
 
 ## License
 

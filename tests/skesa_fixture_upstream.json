@@ -1,0 +1,51 @@
+{
+  "genome_size_bp": 165326,
+  "R1.sub.fq.gz": {
+    "records": 13737,
+    "sha256": "513a1047624ef3cf6faf2c70ddac1a85e25a95ceddf00876e0ebc3cc294198ff"
+  },
+  "R2.sub.fq.gz": {
+    "records": 13737,
+    "sha256": "0c6d38ec46f8613200e5869063e2340e79c7cdbb853ff08b379db6b463918ddb"
+  },
+  "R1.fq.gz": {
+    "records": 13737,
+    "sha256": "513a1047624ef3cf6faf2c70ddac1a85e25a95ceddf00876e0ebc3cc294198ff"
+  },
+  "R2.fq.gz": {
+    "records": 13737,
+    "sha256": "0c6d38ec46f8613200e5869063e2340e79c7cdbb853ff08b379db6b463918ddb"
+  },
+  "R1.cor.fq.gz": {
+    "records": 13737,
+    "sha256": "16585fe84a35f1c26e3a93f8cac1135d672c45c472c93d504a685e8c94b05fb7"
+  },
+  "R2.cor.fq.gz": {
+    "records": 13737,
+    "sha256": "bcffd141adb36ae1a599f6f49aef7b60dd2a08dbb2d215430a1f8096ed088a69"
+  },
+  "FLASH stitched reads": {
+    "records": 1,
+    "sha256": "21556cb590df85cfff97dea2a2302d83bfbc75a2c6490789c90ebe9e2af90969"
+  },
+  "FLASH unstitched pairs": {
+    "records": 13736,
+    "sha256": "fa9215631c7538f31525240583e0fe1797ea448b55218e4eccf458350a67e741"
+  },
+  "SKESA draft contigs": {
+    "records": 14,
+    "sha256": "9422419faf9c71bd301b1254acd7d63cbb0567f028f25770bea1b8b56c58925f"
+  },
+  "SKESA GFA rows": {
+    "records": 74,
+    "sha256": "ac7669ae1a78583ad832bd57df7c9f773d1357efc562d4f970253122a0a52501"
+  },
+  "Polished contigs": {
+    "records": 14,
+    "sha256": "c8cb0ce513ef714e858a3b4ffa3c6f8d238061b19ec9f75836b6c14553891d9a"
+  },
+  "Pilon corrections": {
+    "records": 3,
+    "sha256": "8577abce8a1a1325e411fb6ac94093d5749b6ec721b067fd3628c9022cf21d5a"
+  }
+}
