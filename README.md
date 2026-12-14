@@ -26,44 +26,38 @@ at 1,973,268 bp and sampled 1,049,382 read pairs.
 
 ### Full SKESA workflow
 
-Both modes used the same `shovill-rs` build (`c81ec90`) on a shared Xeon
-Gold 6138 host with RAM-backed storage. The disk mode wrote its temporary
-files to that storage. The run order was disk, memory, memory, disk, with
-the default single Pilon worker in all four runs. Each column averages the
-two runs for that mode. Stage times come from log markers. CPU time combines
-user and system time across threads and subprocesses.
+The table reports wall time on a shared Xeon Gold 6138 host with RAM-backed
+storage. The Shovill-rs columns average two runs per mode from build
+`c81ec90`, in disk, memory, memory, disk order, with one Pilon worker.
+Shovill 1.4.3 was measured in a single earlier run under different shared-host
+load. Stages are grouped where the log markers differ between versions.
 
-| Step | Disk wall (s) | Memory wall (s) | Disk CPU (s) | Memory CPU (s) |
-| --- | ---: | ---: | ---: | ---: |
-| Startup and dependency checks | <0.1 | <0.1 | <0.1 | <0.1 |
-| Read statistics | 2.4 | 2.5 | 2.4 | 2.5 |
-| Genome-size estimation (KMC) | 2.6 | 2.8 | 14.6 | 16.2 |
-| Read sampling and trimming | 44.0 | 17.4 | 150.1 | 91.8 |
-| Read error correction (Lighter) | 15.1 | 7.9 | 73.5 | 47.7 |
-| Paired-read stitching (FLASH) | 12.9 | 3.5 | 59.4 | 14.3 |
-| SKESA draft assembly | 52.4 | 50.7 | 177.0 | 174.4 |
-| GFA graph construction | 28.0 | 28.0 | 181.7 | 181.4 |
-| Polishing reference indexing | 0.7 | 0.6 | 0.7 | 0.6 |
-| Align and clip reads | 26.4 | 13.0 | 166.6 | 81.5 |
-| Sort and index alignments | 10.5 | 0.3 | 20.1 | 0.3 |
-| Pilon and final outputs | 5.7 | 3.3 | 5.7 | 3.3 |
-| **Total** | **200.6** | **129.9** | **851.8** | **614.0** |
+| Step | Shovill-rs disk (s) | Shovill-rs memory (s) | Shovill 1.4.3 (s) |
+| --- | ---: | ---: | ---: |
+| Startup and dependency checks | <0.1 | <0.1 | 3.8 |
+| Read statistics | 2.4 | 2.5 | 8.3 |
+| Genome-size estimation (KMC) | 2.6 | 2.8 | 10.7 |
+| Read sampling and trimming (Trimmomatic) | 44.0 | 17.4 | 98.9 |
+| Read error correction (Lighter) | 15.1 | 7.9 | 92.1 |
+| Paired-read stitching (FLASH) | 12.9 | 3.5 | 75.8 |
+| SKESA draft assembly | 52.4 | 50.7 | 165.1 |
+| GFA graph construction | 28.0 | 28.0 | 108.7 |
+| Polishing reference indexing | 0.7 | 0.6 | 1.5 |
+| Align, clip, sort, and index reads | 36.9 | 13.3 | 31.0 |
+| Pilon polishing and final outputs | 5.7 | 3.3 | 18.7 |
+| **Total wall time** | **200.6** | **129.9** | **614.6** |
 
-The disk runs took 197.4 s and 203.7 s. The memory runs took 132.5 s and
-127.3 s, averaging 35.2% less wall time and 27.9% less CPU time. Peak RSS
-was 3.58–3.64 GiB on disk and 5.05–5.07 GiB in memory.
+The Shovill-rs disk runs took 197.4 s and 203.7 s. The memory runs took
+132.5 s and 127.3 s, averaging 35.2% less wall time. Peak RSS was
+3.58–3.64 GiB on disk and 5.05–5.07 GiB in memory.
 
-All four runs produced 25 polished contigs and zero Pilon corrections. Both
-memory runs reproduced the previous memory run's FASTA, GFA, and corrections
-byte for byte and assembled 1,976,329 bp. The two disk runs differed before
-polishing and assembled 1,976,058 bp and 1,976,350 bp. Up to contig order and
-strand, they shared 20 and 22 contigs with the memory runs, respectively.
-
-Earlier runs on the same isolate measured 614.6 s for Shovill 1.4.3 and
-296.7 s for the previous Rust memory workflow. These runs took place under
-different shared-host load.
-[Shovill 1.4.3 per-stage results](https://github.com/henriksson-lab/shovill-rs/blob/74e98a2/README.md#benchmark) ·
-[Previous Rust memory and disk comparison](https://github.com/henriksson-lab/shovill-rs/blob/fc18d21/README.md#benchmark) ·
+All runs produced 25 polished contigs and zero Pilon corrections. Both
+Shovill-rs memory runs produced byte-identical FASTA, GFA, and correction
+reports and assembled 1,976,329 bp. The Shovill-rs disk runs differed before
+polishing and assembled 1,976,058 bp and 1,976,350 bp. Shovill 1.4.3 also
+assembled 1,976,350 bp and shared 22 contig sequences with the memory runs
+when compared up to order and strand.
+[Detailed Shovill-rs timings](https://github.com/henriksson-lab/shovill-rs/blob/e836662/README.md#benchmark) ·
 [SKESA profile with identical packed reads](VERIFICATION.md#skesa-replay-on-fixed-read-order)
 
 ### GFA connector on identical inputs
