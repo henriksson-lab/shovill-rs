@@ -4,6 +4,7 @@ use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 use noodles::fastq;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 pub fn reader(path: &Path) -> Result<fastq::io::Reader<Box<dyn BufRead>>> {
@@ -77,9 +78,96 @@ impl SeqKitSampler {
     }
 }
 
+/// A pair in original orientation, with reusable FASTQ record buffers.
+pub type ReadPair = [fastq::Record; 2];
+
+/// Read matching pairs from any two buffered FASTQ streams.
+pub struct PairedReader<L, R> {
+    left: fastq::io::Reader<L>,
+    right: fastq::io::Reader<R>,
+}
+
+impl<L: BufRead, R: BufRead> PairedReader<L, R> {
+    pub fn new(left: L, right: R) -> Self {
+        Self::from_readers(fastq::io::Reader::new(left), fastq::io::Reader::new(right))
+    }
+
+    pub fn from_readers(left: fastq::io::Reader<L>, right: fastq::io::Reader<R>) -> Self {
+        Self { left, right }
+    }
+
+    pub fn read_pair(&mut self, pair: &mut ReadPair) -> Result<bool> {
+        let has_left = self.left.read_record(&mut pair[0])? != 0;
+        let has_right = self.right.read_record(&mut pair[1])? != 0;
+        ensure!(
+            has_left == has_right,
+            "mate files have different read counts"
+        );
+        if has_left {
+            for read in pair {
+                ensure!(
+                    read.sequence().len() == read.quality_scores().len(),
+                    "FASTQ sequence/quality length mismatch"
+                );
+            }
+        }
+        Ok(has_left)
+    }
+
+    /// Fill a caller-owned buffer. Full batches preserve allocations on reuse.
+    pub fn read_chunk(&mut self, pairs: &mut Vec<ReadPair>, limit: NonZeroUsize) -> Result<()> {
+        fill_chunk(pairs, limit, |pair| self.read_pair(pair))
+    }
+
+    /// Collect all pairs when the caller can hold the dataset in memory.
+    pub fn read_all(mut self) -> Result<Vec<ReadPair>> {
+        let mut pairs = Vec::new();
+        loop {
+            let mut pair = ReadPair::default();
+            if !self.read_pair(&mut pair)? {
+                return Ok(pairs);
+            }
+            pairs.push(pair);
+        }
+    }
+
+    /// Pass selected records to a sink without writing or reparsing FASTQ.
+    pub fn sample(
+        &mut self,
+        fraction: f64,
+        mut emit: impl FnMut(&ReadPair) -> Result<()>,
+    ) -> Result<u64> {
+        ensure!((0.0..=1.0).contains(&fraction), "invalid sampling fraction");
+        let mut pair = ReadPair::default();
+        let mut rng = SeqKitSampler::new();
+        let mut count = 0;
+        while self.read_pair(&mut pair)? {
+            if rng.next() <= fraction {
+                emit(&pair)?;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+}
+
+pub(crate) fn fill_chunk<E>(
+    pairs: &mut Vec<ReadPair>,
+    limit: NonZeroUsize,
+    mut read: impl FnMut(&mut ReadPair) -> std::result::Result<bool, E>,
+) -> std::result::Result<(), E> {
+    pairs.resize_with(limit.get(), ReadPair::default);
+    for (index, pair) in pairs.iter_mut().enumerate() {
+        if !read(pair)? {
+            pairs.truncate(index);
+            break;
+        }
+    }
+    Ok(())
+}
+
 pub fn sample_pair(inputs: [&Path; 2], outputs: [&Path; 2], fraction: f64) -> Result<u64> {
-    let mut left = reader(inputs[0])?;
-    let mut right = reader(inputs[1])?;
+    let mut input = PairedReader::from_readers(reader(inputs[0])?, reader(inputs[1])?);
     let writer = |path| -> Result<_> {
         Ok(fastq::io::Writer::new(GzEncoder::new(
             BufWriter::new(File::create(path)?),
@@ -88,26 +176,11 @@ pub fn sample_pair(inputs: [&Path; 2], outputs: [&Path; 2], fraction: f64) -> Re
     };
     let mut out1 = writer(outputs[0])?;
     let mut out2 = writer(outputs[1])?;
-    let mut r1 = fastq::Record::default();
-    let mut r2 = fastq::Record::default();
-    let mut rng = SeqKitSampler::new();
-    let mut count = 0;
-    loop {
-        let has_left = left.read_record(&mut r1)? != 0;
-        let has_right = right.read_record(&mut r2)? != 0;
-        ensure!(
-            has_left == has_right,
-            "mate files have different read counts"
-        );
-        if !has_left {
-            break;
-        }
-        if rng.next() <= fraction {
-            out1.write_record(&r1)?;
-            out2.write_record(&r2)?;
-            count += 1;
-        }
-    }
+    let count = input.sample(fraction, |[r1, r2]| {
+        out1.write_record(r1)?;
+        out2.write_record(r2)?;
+        Ok(())
+    })?;
     out1.into_inner().finish()?.flush()?;
     out2.into_inner().finish()?.flush()?;
     ensure!(count > 0, "depth reduction discarded all read pairs");

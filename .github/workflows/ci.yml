@@ -23,8 +23,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update
-      - run: cargo +stable build --release --locked
-      - run: cargo +stable test --release --locked
+      - run: cargo +stable build --release --locked --features cli
+      - run: cargo +stable test --release --locked --features cli
+      - name: Check the library for WebAssembly
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add --toolchain stable wasm32-unknown-unknown
+          cargo +stable check --locked --lib --target wasm32-unknown-unknown
 
   skesa-fixture:
     name: SKESA integration fixture
@@ -43,11 +48,12 @@ jobs:
         run: bash tests/build_skesa_fixture_tools.sh "$RUNNER_TEMP/shovill-fixture"
       - name: Run and verify the fixture
         run: |
-          cargo +stable build --release --locked
+          cargo +stable build --release --locked --features cli
           target/release/shovill-rs assemble --assembler skesa \
             --tools-dir "$RUNNER_TEMP/shovill-fixture/bin" \
             --R1 shovill/test/R1.fq.gz --R2 shovill/test/R2.fq.gz \
-            --outdir fixture-skesa --depth 25 --trim --cpus 2 --ram 8 --keepfiles
+            --outdir fixture-skesa --depth 25 --trim --cpus 2 --ram 8 --keepfiles \
+            --pilon-workers 2
           python3 -B tests/check_skesa_fixture.py fixture-skesa
       - name: Print workflow log on failure
         if: failure()

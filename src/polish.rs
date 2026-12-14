@@ -7,6 +7,7 @@ use noodles::sam::alignment::io::Write as _;
 use noodles::{bam, bgzf, fasta, sam};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -17,6 +18,7 @@ pub struct PolishOptions<'a> {
     pub work: &'a Path,
     pub threads: usize,
     pub sort_memory: usize,
+    pub pilon_workers: NonZeroUsize,
     pub aligner: &'a str,
 }
 
@@ -85,35 +87,38 @@ pub fn run(tools: &Tools, opts: &PolishOptions<'_>) -> Result<Polished> {
             .arg(&unsorted),
     )?;
     fs::remove_file(unsorted)?;
-    tools.run(
-        tools
-            .command("pilon")
-            .arg("--genome")
-            .arg(opts.reference)
-            .arg("--frags")
-            .arg(&sorted)
-            .args([
-                "--minmq",
-                "60",
-                "--minqual",
-                "3",
-                "--fix",
-                "bases",
-                "--output",
-                "pilon",
-                "--changes",
-                "--mindepth",
-                "0.25",
-                "--threads",
-            ])
-            .arg(opts.threads.to_string())
-            .arg("--outdir")
-            .arg(opts.work),
+    tools.log(format_args!(
+        "Polishing assembly with Pilon ({} pileup workers)",
+        opts.pilon_workers
+    ))?;
+    let config = pilon::pilon::Config::new(
+        pilon::pilon::Options {
+            minmq: 60,
+            minqual: 3,
+            mindepth: 0.25,
+            fix: vec!["bases".into()],
+            changes: true,
+            ..Default::default()
+        },
+        Vec::new(),
     )?;
-    ensure!(
-        fasta.is_file() && changes.is_file(),
-        "Pilon did not produce both FASTA and changes"
-    );
+    let mut inputs = [pilon::bam_file::BamFile::new(
+        sorted,
+        pilon::bam_file::BamType::Frags,
+        pilon::bam_file::ReadType::Short,
+    )?];
+    let mut genome = pilon::genome_file::GenomeFile::new(opts.reference, &config)?;
+    let mut fasta_writer = BufWriter::new(File::create(&fasta)?);
+    let mut changes_writer = BufWriter::new(File::create(&changes)?);
+    genome
+        .polish_into_with_workers(
+            &mut inputs,
+            &config,
+            &mut fasta_writer,
+            &mut changes_writer,
+            opts.pilon_workers,
+        )
+        .context("Pilon assembly polishing")?;
     Ok(Polished { fasta, changes })
 }
 

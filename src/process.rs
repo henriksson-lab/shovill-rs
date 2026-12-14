@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 pub struct Tools {
     directory: Option<PathBuf>,
@@ -86,23 +86,6 @@ impl Tools {
             self.log.display()
         );
         Ok(())
-    }
-
-    pub fn output(&self, command: &mut Command) -> Result<Vec<u8>> {
-        self.log(format_args!("{command:?}"))?;
-        let output = command
-            .stdout(Stdio::piped())
-            .stderr(self.log_file()?)
-            .output()
-            .with_context(|| format!("could not run {command:?}"))?;
-        self.log_file()?.write_all(&output.stdout)?;
-        ensure!(
-            output.status.success(),
-            "{command:?} failed with {}. See {}",
-            output.status,
-            self.log.display()
-        );
-        Ok(output.stdout)
     }
 }
 

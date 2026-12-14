@@ -1,14 +1,15 @@
-mod fastq;
 mod pipeline;
 mod polish;
 mod process;
 mod samclip;
-mod seqkit_seed;
+mod trim;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use noodles::fasta::fai;
+use shovill_rs::fastq;
 use std::io::{self, BufReader};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -53,6 +54,7 @@ struct Assemble {
     assembler: Assembler,
     #[arg(long, env = "SHOVILL_CPUS", default_value_t = available_cpus().min(8))]
     cpus: usize,
+    /// Memory budget in GiB used to configure workflow tools.
     #[arg(long, env = "SHOVILL_RAM", default_value_t = 16.0)]
     ram: f64,
     #[arg(long, default_value_t = 150)]
@@ -85,6 +87,9 @@ struct Assemble {
     nostitch: bool,
     #[arg(long)]
     nocorr: bool,
+    /// Parallel Pilon pileups. Additional workers require additional memory.
+    #[arg(long, default_value_t = NonZeroUsize::MIN)]
+    pilon_workers: NonZeroUsize,
     #[arg(long, default_value = "bwa-mem2-rs")]
     aligner: String,
 }
@@ -110,6 +115,9 @@ struct Polish {
     cpus: usize,
     #[arg(long, default_value_t = 2.0)]
     sort_ram: f64,
+    /// Parallel Pilon pileups. Additional workers require additional memory.
+    #[arg(long, default_value_t = NonZeroUsize::MIN)]
+    pilon_workers: NonZeroUsize,
     #[arg(long, default_value = "bwa-mem2-rs")]
     aligner: String,
 }
@@ -153,22 +161,13 @@ fn main() -> Result<()> {
     match cli.command {
         Mode::Assemble(opts) => pipeline::run(opts, cli.tools_dir.as_deref()),
         Mode::Check { assembler } => {
-            let backend = match assembler {
-                Assembler::Skesa => "skesa-rs",
-                Assembler::Spades => "spades",
-            };
             let cwd = std::env::current_dir()?;
             let tools = process::Tools::new(cli.tools_dir.as_deref(), &cwd)?;
-            tools.check(&[
-                "kmc",
-                "trimmomatic-rs",
-                "lighter",
-                "flash",
-                backend,
-                "bwa-mem2-rs",
-                "samtools-rs",
-                "pilon",
-            ])
+            let mut executables = vec!["bwa-mem2-rs", "samtools-rs"];
+            if matches!(assembler, Assembler::Spades) {
+                executables.push("spades");
+            }
+            tools.check(&executables)
         }
         Mode::Samclip(opts) => {
             let path = if opts.reference.extension().is_some_and(|ext| ext == "fai") {
@@ -235,6 +234,7 @@ fn main() -> Result<()> {
                         opts.cpus
                     },
                     sort_memory: (opts.sort_ram * (1_u64 << 30) as f64) as usize,
+                    pilon_workers: opts.pilon_workers,
                     aligner: &opts.aligner,
                 },
             )?;

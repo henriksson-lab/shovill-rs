@@ -1,5 +1,5 @@
-use crate::{Assemble, Assembler, available_cpus, fastq, polish, process::Tools};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{Assemble, Assembler, available_cpus, fastq, polish, process::Tools, trim};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use noodles::fasta;
 use regex::Regex;
 use std::collections::HashMap;
@@ -96,7 +96,7 @@ fn assemble(
     ))?;
     let genome_size = match opts.gsize.as_deref().map(parse_genome_size).transpose()? {
         Some(size) if size > 0 => size,
-        _ => estimate_genome_size(tools, &reads[0], work, cpus, half_ram)?,
+        _ => estimate_genome_size(tools, &reads[0], work, cpus, half_ram, opts.keepfiles)?,
     };
     let original_depth = bases / genome_size;
     tools.log(format_args!(
@@ -104,77 +104,88 @@ fn assemble(
     ))?;
     let mut inputs = [reads[0].as_path(), reads[1].as_path()];
     let sampled = [work.join("R1.sub.fq.gz"), work.join("R2.sub.fq.gz")];
-    if opts.depth > 0 && original_depth as f64 > opts.depth as f64 * 1.1 {
-        let factor = format!("{:.4}", opts.depth as f64 / original_depth as f64).parse()?;
-        let count = fastq::sample_pair(inputs, [&sampled[0], &sampled[1]], factor)?;
+    let prepared = [work.join("R1.fq.gz"), work.join("R2.fq.gz")];
+    let output = [prepared[0].as_path(), prepared[1].as_path()];
+    let mut fraction = (opts.depth > 0 && original_depth as f64 > opts.depth as f64 * 1.1)
+        .then(|| format!("{:.4}", opts.depth as f64 / original_depth as f64).parse::<f64>())
+        .transpose()?;
+    let log_sample = |count, factor| {
         tools.log(format_args!(
             "Subsampled to {count} read pairs at proportion {factor:.4}"
-        ))?;
+        ))
+    };
+    if let Some(factor) = fraction.filter(|_| opts.keepfiles) {
+        let count = fastq::sample_pair(inputs, [&sampled[0], &sampled[1]], factor)?;
+        log_sample(count, factor)?;
         inputs = [&sampled[0], &sampled[1]];
+        fraction = None;
     }
 
-    let prepared = [work.join("R1.fq.gz"), work.join("R2.fq.gz")];
     if opts.trim {
-        let adapters = work.join("trimmomatic.fa");
-        fs::write(&adapters, include_bytes!("../shovill/db/trimmomatic.fa"))?;
-        let adapter_step = format!("ILLUMINACLIP:{}:1:30:11", adapters.display());
-        let discard = [work.join("unpaired1.fq"), work.join("unpaired2.fq")];
-        tools.run(
-            tools
-                .command("trimmomatic-rs")
-                .args(["PE", "-phred33", "-threads"])
-                .arg(cpus.to_string())
-                .args(inputs)
-                .arg(&prepared[0])
-                .arg(&discard[0])
-                .arg(&prepared[1])
-                .arg(&discard[1])
-                .arg(adapter_step)
-                .args(["LEADING:3", "TRAILING:3", "MINLEN:30", "TOPHRED33"]),
-        )?;
-        for file in discard {
-            fs::remove_file(file)?;
+        tools.log("Trimming paired reads with Trimmomatic")?;
+        if opts.keepfiles {
+            fs::write(work.join("trimmomatic.fa"), trim::ADAPTERS)?;
         }
+        if let Some(factor) = fraction {
+            let count = trim::sample_and_trim(inputs, output, factor, cpus)?;
+            log_sample(count, factor)?;
+        } else {
+            trim::files(inputs, output, cpus)?;
+        }
+    } else if let Some(factor) = fraction {
+        let count = fastq::sample_pair(inputs, output, factor)?;
+        log_sample(count, factor)?;
     } else {
-        fastq::gzip_input(inputs[0], &prepared[0])?;
-        fastq::gzip_input(inputs[1], &prepared[1])?;
+        fastq::gzip_input(inputs[0], output[0])?;
+        fastq::gzip_input(inputs[1], output[1])?;
     }
 
     let corrected = if opts.noreadcorr {
         prepared.clone()
     } else {
-        tools.run(
-            tools
-                .command("lighter")
-                .arg("-od")
-                .arg(work)
-                .arg("-r")
-                .arg(&prepared[0])
-                .arg("-r")
-                .arg(&prepared[1])
-                .args(["-K", "32"])
-                .arg(genome_size.to_string())
-                .arg("-t")
-                .arg(cpus.to_string())
-                .args(["-maxcor", "1"]),
-        )?;
+        tools.log("Correcting reads with Lighter")?;
+        let stats = lighter::run(&lighter::Options {
+            read_files: prepared.to_vec(),
+            kmer_length: 32,
+            genome_size,
+            output_directory: work.to_path_buf(),
+            threads: cpus,
+            max_correction: Some(1),
+            ..lighter::Options::default()
+        })
+        .context("Lighter read correction")?;
+        tools.log(format_args!(
+            "Lighter processed {} reads and corrected {} bases",
+            stats.total_reads, stats.corrected_bases
+        ))?;
         [work.join("R1.cor.fq.gz"), work.join("R2.cor.fq.gz")]
     };
 
     let (paired, merged) = if opts.nostitch {
         (corrected, None)
     } else {
-        tools.run(
-            tools
-                .command("flash")
-                .args(["-m", "20", "-M"])
-                .arg(max_len.to_string())
-                .arg("-d")
-                .arg(work)
-                .args(["-o", "flash", "-z", "-t"])
-                .arg(cpus.to_string())
-                .args(&corrected),
-        )?;
+        tools.log("Stitching read pairs with FLASH")?;
+        let stats = flash::run(&flash::Options {
+            input_files: corrected.to_vec(),
+            combine: flash::CombineParams {
+                min_overlap: 20,
+                max_overlap: max_len,
+                ..flash::CombineParams::default()
+            },
+            output_prefix: "flash".into(),
+            output_directory: work.to_path_buf(),
+            output_suffix: ".gz".into(),
+            compression: flash::iostream_h::OutCompressionType::Gzip,
+            threads: cpus,
+            verbose: false,
+            ..flash::Options::default()
+        })
+        .context("FLASH read stitching")?;
+        tools.log(format_args!(
+            "FLASH stitched {} pairs and retained {} unmerged pairs",
+            stats.num_innie + stats.num_outie,
+            stats.num_uncombined
+        ))?;
         (
             [
                 work.join("flash.notCombined_1.fastq.gz"),
@@ -218,6 +229,7 @@ fn assemble(
                 work,
                 threads: cpus,
                 sort_memory: half_ram.saturating_mul(1 << 30),
+                pilon_workers: opts.pilon_workers,
                 aligner: &opts.aligner,
             },
         )?;
@@ -281,24 +293,51 @@ fn estimate_genome_size(
     work: &Path,
     cpus: usize,
     ram: usize,
+    keepfiles: bool,
 ) -> Result<u64> {
-    let output = tools.output(
-        tools
-            .command("kmc")
-            .args(["-sm", "-k21", "-ci10"])
-            .arg(format!("-t{cpus}"))
-            .arg(format!("-m{ram}"))
-            .arg(r1)
-            .arg(work.join("genome-size"))
-            .arg(work),
-    )?;
-    let output = String::from_utf8_lossy(&output);
-    let bases = output
-        .lines()
-        .find(|line| line.contains("unique counted k-mers"))
-        .and_then(|line| line.split_whitespace().last())
-        .context("KMC did not report unique counted k-mers")?;
-    let bases = parse_genome_size(bases)?;
+    use kmc::kmc_core::{
+        runner_run_stage1, runner_run_stage2, runner_runner, stage1_params, stage2_params,
+        stage2_params_set_nthreads,
+    };
+
+    let path = |path: &Path| {
+        path.to_str()
+            .map(str::to_owned)
+            .with_context(|| format!("KMC requires a UTF-8 path: {}", path.display()))
+    };
+    let n_threads = u32::try_from(cpus).context("invalid KMC thread count")?;
+    let max_ram_gb = u32::try_from(ram).context("invalid KMC memory budget")?;
+    let stage1 = stage1_params {
+        input_files: vec![path(r1)?],
+        tmp_path: path(work)?,
+        kmer_len: 21,
+        n_threads,
+        max_ram_gb,
+        ..Default::default()
+    };
+    let mut stage2 = stage2_params {
+        max_ram_gb,
+        strict_memory_mode: true,
+        cutoff_min: 10,
+        output_file_name: path(&work.join("genome-size"))?,
+        without_output: !keepfiles,
+        ..Default::default()
+    };
+    stage2_params_set_nthreads(&mut stage2, n_threads).map_err(|error| anyhow!(error))?;
+
+    tools.log("Estimating genome size with KMC")?;
+    let mut runner = runner_runner();
+    runner_run_stage1(&mut runner, &stage1)
+        .map_err(|error| anyhow!(error))
+        .context("KMC counting")?;
+    let stats = runner_run_stage2(&runner, &stage2)
+        .map_err(|error| anyhow!(error))
+        .context("KMC sorting")?;
+    let bases = stats
+        .n_unique_kmers
+        .checked_sub(stats.n_below_cutoff_min)
+        .and_then(|retained| retained.checked_sub(stats.n_above_cutoff_max))
+        .context("KMC reported inconsistent k-mer counts")?;
     ensure!(
         bases > 0,
         "KMC estimated zero bases; provide --gsize for shallow data"
@@ -317,37 +356,131 @@ type Draft = (PathBuf, Option<PathBuf>, &'static str);
 
 impl BackendInputs<'_> {
     fn skesa(&self, tools: &Tools, extra: &[String]) -> Result<Draft> {
-        let mut pairs = self.paired[0].as_os_str().to_os_string();
-        pairs.push(",");
-        pairs.push(&self.paired[1]);
+        let path = |path: &Path| {
+            path.to_str()
+                .map(str::to_owned)
+                .with_context(|| format!("SKESA requires a UTF-8 input path: {}", path.display()))
+        };
+        let mut files = vec![format!(
+            "{},{}",
+            path(&self.paired[0])?,
+            path(&self.paired[1])?
+        )];
+        if let Some(merged) = &self.merged {
+            files.push(path(merged)?);
+        }
+        files.sort();
+        let cores = self.cpus.min(available_cpus()).max(1);
         let draft = self.work.join("skesa.fasta");
         let graph = self.work.join("skesa.gfa");
-        let args = |subcommand| {
+
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(cores)
+            .build()
+            .context("starting SKESA workers")?;
+        tools.log("Assembling draft with SKESA")?;
+        let packed = if extra.is_empty() {
+            Some(pool.install(|| self.assemble_skesa(tools, &files, &draft, cores))?)
+        } else {
+            // Options explicitly forwarded to the CLI can use its full argument set.
             let mut command = tools.command("skesa-rs");
-            command.arg(subcommand).arg("--reads").arg(&pairs);
-            if let Some(merged) = &self.merged {
-                command.arg("--reads").arg(merged);
+            command.arg("skesa");
+            for file in &files {
+                command.arg("--reads").arg(file);
             }
-            command.arg("--cores").arg(self.cpus.to_string());
             command
-        };
-        tools.run(
-            args("skesa")
+                .arg("--cores")
+                .arg(cores.to_string())
                 .args(extra)
                 .arg("--contigs_out")
                 .arg(&draft)
                 .args(["--min_contig", "1", "--vector_percent", "1"])
                 .arg("--memory")
-                .arg(self.ram.to_string()),
-        )?;
-        tools.run(
-            args("gfa-connector")
-                .arg("--contigs")
-                .arg(&draft)
-                .arg("--gfa")
-                .arg(&graph),
-        )?;
+                .arg(self.ram.to_string());
+            tools.run(&mut command)?;
+            None
+        };
+        ensure!(draft.metadata()?.len() > 0, "SKESA emitted an empty FASTA");
+
+        tools.log("Constructing SKESA GFA")?;
+        let config = skesa::gfa::connector::ConnectorConfig {
+            cores,
+            ..Default::default()
+        };
+        let mut gfa = BufWriter::new(File::create(&graph)?);
+        pool.install(|| {
+            if let Some(reads) = packed {
+                skesa::gfa::connector::connect_contigs_from_reads(
+                    reads,
+                    BufReader::new(File::open(&draft)?),
+                    &config,
+                    &mut gfa,
+                    None,
+                )
+            } else {
+                skesa::gfa::connector::connect_contigs(
+                    &files, &draft, None, &config, &mut gfa, None,
+                )
+            }
+            .map_err(|error| anyhow!(error))
+            .context("SKESA GFA connector")
+        })?;
+        gfa.flush()?;
         Ok((draft, Some(graph), "skesa"))
+    }
+
+    fn assemble_skesa(
+        &self,
+        tools: &Tools,
+        files: &[String],
+        draft: &Path,
+        ncores: usize,
+    ) -> Result<Vec<skesa::reads_getter::ReadPair>> {
+        let log = skesa::output::SharedWriterOutput::new(tools.log_file()?);
+        let mut input = skesa::reads_getter::ReadsGetter::new_with_ncores_and_output(
+            files, false, ncores, &log,
+        )
+        .map_err(|error| anyhow!(error))
+        .context("loading SKESA reads")?;
+        let reads = std::mem::take(input.reads_mut());
+        let params = skesa::assembler::AssemblerParams {
+            ncores,
+            memory_gb: self.ram,
+            retain_all_iterations: false,
+            retain_all_graphs: false,
+            ..Default::default()
+        };
+        let raw_kmers: usize = reads
+            .iter()
+            .map(|pair| pair[0].kmer_num(params.min_kmer) + pair[1].kmer_num(params.min_kmer))
+            .sum();
+        ensure!(
+            raw_kmers > 0,
+            "reads are too short for SKESA's minimum k-mer length"
+        );
+        skesa::sorted_counter::sorted_counter_plan(
+            raw_kmers,
+            reads.len(),
+            params.min_kmer,
+            self.ram,
+        )
+        .map_err(|error| anyhow!(error))?;
+
+        let result = skesa::assembler::run_assembly_with_output(&reads, &params, &[], &log);
+        let mut fasta = BufWriter::new(File::create(draft)?);
+        if let Some((kmer_len, kmers)) = result.graphs.first() {
+            skesa::contig_output::write_contigs_with_abundance(
+                &mut fasta,
+                &result.contigs,
+                kmers,
+                *kmer_len,
+                1,
+            )?;
+        } else {
+            skesa::contig_output::write_contigs(&mut fasta, &result.contigs, 1)?;
+        }
+        fasta.flush()?;
+        Ok(reads)
     }
 
     fn spades(
@@ -432,13 +565,15 @@ fn publish(source: &Path, outdir: &Path, name: &str, inputs: &[PathBuf]) -> Resu
             destination.display()
         );
     }
-    let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
-    {
+    let mut temp = {
         use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o666));
-    }
-    let mut temp = builder.tempfile_in(outdir)?;
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o666))
+            .tempfile_in(outdir)?
+    };
+    #[cfg(not(unix))]
+    let mut temp = tempfile::NamedTempFile::new_in(outdir)?;
     std::io::copy(&mut File::open(source)?, temp.as_file_mut())?;
     temp.persist(&destination)?;
     Ok(())

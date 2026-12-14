@@ -5,12 +5,31 @@ edition = "2024"
 description = "Rust implementation of the Shovill paired-end read assembly workflow"
 repository = "https://github.com/henriksson-lab/shovill-rs"
 
+[features]
+cli = [
+    "dep:chrono", "dep:clap", "dep:flash", "dep:kmc", "dep:lighter", "dep:pilon", "dep:rayon",
+    "dep:regex", "dep:shlex", "dep:skesa", "dep:trimmomatic",
+    "noodles/bam", "noodles/bgzf", "noodles/fasta", "noodles/sam", "spill",
+]
+spill = ["dep:tempfile"]
+
+[[bin]]
+name = "shovill-rs"
+required-features = ["cli"]
+
 [dependencies]
 anyhow = "1"
-clap = { version = "4.5", features = ["derive", "env"] }
-chrono = "0.4"
+clap = { version = "4.5", features = ["derive", "env"], optional = true }
+chrono = { version = "0.4", optional = true }
+flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "d01bc79685f63d76ab0fadb1b627340611e69fe2", optional = true }
+kmc = { package = "kmc-rs", git = "https://github.com/henriksson-lab/kmc-rs.git", rev = "4fcb55294ecd7e92e131443183734db11079e5cb", optional = true }
+lighter = { package = "lighter-rs", git = "https://github.com/henriksson-lab/lighter-rs.git", rev = "2a4ee617d518e5f56fb5bf6db1c09d232a28047a", optional = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-noodles = { version = "0.109", features = ["bam", "bgzf", "fasta", "fastq", "sam"] }
-regex = "1"
-shlex = "1"
-tempfile = "3"
+noodles = { version = "0.109", features = ["fastq"] }
+pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "c260d2d5c8a424620a461366e655d02e8d612095", optional = true }
+rayon = { version = "1.12", optional = true }
+regex = { version = "1", optional = true }
+shlex = { version = "1", optional = true }
+skesa = { package = "skesa-rs", git = "https://github.com/henriksson-lab/skesa-rs.git", rev = "f6c932f21d9fea80cc4731408ca827091d4dbb62", optional = true }
+tempfile = { version = "3", optional = true }
+trimmomatic = { package = "trimmomatic-rs", git = "https://github.com/henriksson-lab/trimmomatic-rs.git", rev = "aecda4d61b25b7a8454fbf8d4a3b6c1e26806d15", optional = true }
