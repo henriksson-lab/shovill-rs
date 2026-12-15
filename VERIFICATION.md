@@ -1,4 +1,6 @@
-# Verification snapshot
+# Verification
+
+## Verification snapshot
 
 On the 50,000-pair Shovill fixture, both workflows estimated 165,326 bp and
 selected the same 13,737 pairs at the requested 25× depth. Trimming and read
@@ -49,3 +51,50 @@ hardware counters include read loading and cover the whole process. Cache
 miss counts cannot identify which phase generated them. The combination of
 nearly identical instruction counts and different wall times shows the
 variation present even with the read order held fixed.
+
+## Verify against upstream
+
+Run the Rust unit tests with `cargo test --locked --features cli`. The `shovill/` directory
+contains the upstream adapters and test fixture. See the
+[verification snapshot](#verification-snapshot) for the SKESA and SPAdes comparisons.
+
+For an end-to-end fixture run, use the [tool setup in the README](README.md#build-and-run).
+
+```sh
+shovill-rs assemble --assembler skesa --R1 shovill/test/R1.fq.gz \
+  --R2 shovill/test/R2.fq.gz --outdir fixture-skesa \
+  --depth 25 --trim --cpus 2 --ram 8 --keepfiles
+```
+
+The expected points of comparison are the sampled, trimmed and corrected
+paired reads, the stitched read records, the assembler FASTA and graph, and
+the polished FASTA and correction list. Compare compressed reads after
+decompression.
+
+Use the comparison script on both output directories.
+
+```sh
+python3 tests/compare_shovill_fixture.py upstream-output fixture-skesa
+```
+
+### SKESA regression in CI
+
+The Linux CI job builds the pinned BWA-MEM2 executable and uses native
+SAMtools for the disk-backed fixture. It also compares the memory workflow's
+final files byte for byte and checks with `strace` that the workflow starts
+no subprocesses and writes only the final outputs and log. The linked SKESA backend reuses the
+same packed reads for assembly and graph construction. On Linux, run
+`bash tests/build_skesa_fixture_tools.sh /path/to/new-directory` to prepare
+the same executable set locally, then pass its `bin` directory as `--tools-dir`.
+
+```sh
+python3 -B tests/check_skesa_fixture.py fixture-skesa
+```
+
+The checker uses hashes from the upstream Shovill 1.4.3 run described in the
+[verification snapshot](#verification-snapshot). It checks genome size, sampled and
+processed reads, FLASH output, draft and polished contig sequences, GFA
+records, and the Pilon change report. It ignores gzip encoding and FLASH pair
+order, keeps mates together, and compares contig sequences up to order and
+strand. To regenerate the reference hashes from an upstream run with `--keepfiles`, pass its output
+directory with `--print-upstream`.
