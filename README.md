@@ -9,6 +9,18 @@ polishing. [Original Shovill Perl source](https://github.com/tseemann/shovill/bl
 * 2026-12-14 — Linked KMC, Trimmomatic, SKESA, and Pilon into the workflow.
 * 2026-12-13 — Switched to the standalone FLASH, Lighter, and Pilon ports.
 
+## This is an LLM-mediated faithful translation, not the original code
+
+* You can [see how we approach translations here](https://github.com/henriksson-lab/rustification)
+* In short, we mostly agree with [this manifesto](https://rewrites.bio/)
+* **Check the original GitHub pages for information about the package**. This README is kept sparse on purpose. It is not meant to be the primary source of information.
+* Translations are not endorsed by the original authors unless otherwise noted. **Do not send bug
+  reports to the original developers**. Use the Rust translation GitHub issues page instead.
+* If this is scientific code and you use it for your research:
+  * Please cite the original authors
+  * Behavior is not guaranteed to be the same as the original version. Be sure to specify the git commit hash of the Rust translation
+  * If you like our translations, feel free to also cite [our preprint](https://doi.org/10.48550/arXiv.2608.13029)
+
 ## About this translation
 
 This experimental, LLM-assisted port aims to reproduce the upstream assembly
