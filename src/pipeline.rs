@@ -574,7 +574,9 @@ pub(crate) fn write_skesa_draft(
     skesa::sorted_counter::sorted_counter_plan(raw_kmers, reads.len(), params.min_kmer, ram)
         .map_err(|error| anyhow!(error))?;
 
-    let result = skesa::assembler::run_assembly_with_output(reads, &params, &[], &log);
+    let result = skesa::assembler::run_assembly_with_output(reads, &params, &[], &log)
+        .map_err(|error| anyhow!(error))
+        .context("SKESA assembly")?;
     if let Some((kmer_len, kmers)) = result.graphs.first() {
         skesa::contig_output::write_contigs_with_abundance(
             &mut fasta,
@@ -582,6 +584,7 @@ pub(crate) fn write_skesa_draft(
             kmers,
             *kmer_len,
             1,
+            params.original_circular_snps,
         )?;
     } else {
         skesa::contig_output::write_contigs(&mut fasta, &result.contigs, 1)?;

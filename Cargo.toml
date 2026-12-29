@@ -19,18 +19,18 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
-bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "99e3657f7322f247259a144a0e7caaa854dac9a5", default-features = false, optional = true }
+bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "9ffd1379378e26211b751af051a06dd470186a39", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive", "env"], optional = true }
 chrono = { version = "0.4", optional = true }
-flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "09bd57de6702004f4e6b0547d68ef7b1214e38f9", optional = true }
-kmc = { package = "kmc-rs", git = "https://github.com/henriksson-lab/kmc-rs.git", rev = "4fcb55294ecd7e92e131443183734db11079e5cb", optional = true }
-lighter = { package = "lighter-rs", git = "https://github.com/henriksson-lab/lighter-rs.git", rev = "a742c8c0063bd1d154e73273b74e056a2dd23f4e", optional = true }
+flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "cb317156734577da47e38757be33c47c3a0a036e", optional = true }
+kmc = { package = "kmc-rs", git = "https://github.com/henriksson-lab/kmc-rs.git", rev = "8ffcbdbcd26028cf3eace4b4c99f2a439cecc288", optional = true }
+lighter = { package = "lighter-rs", git = "https://github.com/henriksson-lab/lighter-rs.git", rev = "d22c20aa1b717bcf85754236fb772d30b7293dcf", optional = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 noodles = { version = "0.109", features = ["fastq"] }
-pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "6039dccff0553ae023d931fc4ba67cdd52ea68cb", optional = true }
+pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "1f7edb3084533b8a8a2bf8707f3df784811bacf3", optional = true }
 rayon = { version = "1.12", optional = true }
 regex = { version = "1", optional = true }
 shlex = { version = "1", optional = true }
-skesa = { package = "skesa-rs", git = "https://github.com/henriksson-lab/skesa-rs.git", rev = "7474b6191fd6c5f3faa1cf2e56f39b38e4ccd1ca", optional = true }
+skesa = { package = "skesa-rs", git = "https://github.com/henriksson-lab/skesa-rs.git", rev = "41e07ce4e7e59107fce36b81557321ece26f4687", optional = true }
 tempfile = { version = "3", optional = true }
-trimmomatic = { package = "trimmomatic-rs", git = "https://github.com/henriksson-lab/trimmomatic-rs.git", rev = "aecda4d61b25b7a8454fbf8d4a3b6c1e26806d15", optional = true }
+trimmomatic = { package = "trimmomatic-rs", git = "https://github.com/henriksson-lab/trimmomatic-rs.git", rev = "34d76634513b04ac5ee2c3687617a5f30abdfa14", optional = true }

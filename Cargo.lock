@@ -122,13 +122,19 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bwa-mem2-pure-rs"
 version = "0.2.2"
-source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=99e3657f7322f247259a144a0e7caaa854dac9a5#99e3657f7322f247259a144a0e7caaa854dac9a5"
+source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=9ffd1379378e26211b751af051a06dd470186a39#9ffd1379378e26211b751af051a06dd470186a39"
 dependencies = [
  "cpu-time",
  "flate2",
  "libc",
  "rayon",
 ]
+
+[[package]]
+name = "bytemuck"
+version = "1.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
 
 [[package]]
 name = "bytes"
@@ -316,7 +322,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "flash-rs"
 version = "1.2.11"
-source = "git+https://github.com/henriksson-lab/flash-rs.git?rev=09bd57de6702004f4e6b0547d68ef7b1214e38f9#09bd57de6702004f4e6b0547d68ef7b1214e38f9"
+source = "git+https://github.com/henriksson-lab/flash-rs.git?rev=cb317156734577da47e38757be33c47c3a0a036e#cb317156734577da47e38757be33c47c3a0a036e"
 dependencies = [
  "crossbeam-channel",
  "flate2",
@@ -435,9 +441,8 @@ dependencies = [
 [[package]]
 name = "kmc-rs"
 version = "0.1.0"
-source = "git+https://github.com/henriksson-lab/kmc-rs.git?rev=4fcb55294ecd7e92e131443183734db11079e5cb#4fcb55294ecd7e92e131443183734db11079e5cb"
+source = "git+https://github.com/henriksson-lab/kmc-rs.git?rev=8ffcbdbcd26028cf3eace4b4c99f2a439cecc288#8ffcbdbcd26028cf3eace4b4c99f2a439cecc288"
 dependencies = [
- "clap",
  "flate2",
  "memchr",
 ]
@@ -513,11 +518,13 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "lighter-rs"
-version = "1.1.3"
-source = "git+https://github.com/henriksson-lab/lighter-rs.git?rev=a742c8c0063bd1d154e73273b74e056a2dd23f4e#a742c8c0063bd1d154e73273b74e056a2dd23f4e"
+version = "0.2.0"
+source = "git+https://github.com/henriksson-lab/lighter-rs.git?rev=d22c20aa1b717bcf85754236fb772d30b7293dcf#d22c20aa1b717bcf85754236fb772d30b7293dcf"
 dependencies = [
+ "bytemuck",
  "chrono",
  "flate2",
+ "same-file",
 ]
 
 [[package]]
@@ -672,10 +679,11 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "pilon-rs"
-version = "1.24.0"
-source = "git+https://github.com/henriksson-lab/pilon-rs.git?rev=6039dccff0553ae023d931fc4ba67cdd52ea68cb#6039dccff0553ae023d931fc4ba67cdd52ea68cb"
+version = "0.2.0"
+source = "git+https://github.com/henriksson-lab/pilon-rs.git?rev=1f7edb3084533b8a8a2bf8707f3df784811bacf3#1f7edb3084533b8a8a2bf8707f3df784811bacf3"
 dependencies = [
  "chrono",
+ "flate2",
  "noodles",
 ]
 
@@ -778,6 +786,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "same-file"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
+dependencies = [
+ "winapi-util",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -849,11 +866,10 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "skesa-rs"
-version = "0.4.0"
-source = "git+https://github.com/henriksson-lab/skesa-rs.git?rev=7474b6191fd6c5f3faa1cf2e56f39b38e4ccd1ca#7474b6191fd6c5f3faa1cf2e56f39b38e4ccd1ca"
+version = "0.5.0"
+source = "git+https://github.com/henriksson-lab/skesa-rs.git?rev=41e07ce4e7e59107fce36b81557321ece26f4687#41e07ce4e7e59107fce36b81557321ece26f4687"
 dependencies = [
  "flate2",
- "noodles",
  "rayon",
 ]
 
@@ -907,7 +923,7 @@ dependencies = [
 [[package]]
 name = "trimmomatic-rs"
 version = "0.1.0"
-source = "git+https://github.com/henriksson-lab/trimmomatic-rs.git?rev=aecda4d61b25b7a8454fbf8d4a3b6c1e26806d15#aecda4d61b25b7a8454fbf8d4a3b6c1e26806d15"
+source = "git+https://github.com/henriksson-lab/trimmomatic-rs.git?rev=34d76634513b04ac5ee2c3687617a5f30abdfa14#34d76634513b04ac5ee2c3687617a5f30abdfa14"
 dependencies = [
  "bzip2",
  "flate2",
@@ -987,6 +1003,15 @@ name = "winapi-i686-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "winapi-x86_64-pc-windows-gnu"
