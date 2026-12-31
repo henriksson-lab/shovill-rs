@@ -19,7 +19,7 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
-bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "9ffd1379378e26211b751af051a06dd470186a39", default-features = false, optional = true }
+bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive", "env"], optional = true }
 chrono = { version = "0.4", optional = true }
 flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "cb317156734577da47e38757be33c47c3a0a036e", optional = true }

@@ -121,10 +121,11 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bwa-mem2-pure-rs"
-version = "0.2.2"
-source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=9ffd1379378e26211b751af051a06dd470186a39#9ffd1379378e26211b751af051a06dd470186a39"
+version = "0.3.0"
+source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6#6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6"
 dependencies = [
  "cpu-time",
+ "fearless_simd",
  "flate2",
  "libc",
  "rayon",
@@ -312,6 +313,12 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "fearless_simd"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "find-msvc-tools"
