@@ -526,7 +526,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "lighter-rs"
 version = "0.2.0"
-source = "git+https://github.com/henriksson-lab/lighter-rs.git?rev=d22c20aa1b717bcf85754236fb772d30b7293dcf#d22c20aa1b717bcf85754236fb772d30b7293dcf"
+source = "git+https://github.com/henriksson-lab/lighter-fastq-rs.git?rev=d22c20aa1b717bcf85754236fb772d30b7293dcf#d22c20aa1b717bcf85754236fb772d30b7293dcf"
 dependencies = [
  "bytemuck",
  "chrono",
