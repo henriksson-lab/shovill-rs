@@ -96,7 +96,7 @@ correction, stitching, SKESA assembly, GFA construction, and Pilon polishing.
 [KMC](https://github.com/henriksson-lab/kmc-rs),
 [Trimmomatic](https://github.com/henriksson-lab/trimmomatic-rs),
 [Lighter](https://github.com/henriksson-lab/lighter-rs),
-[FLASH](https://github.com/henriksson-lab/flash-rs),
+[FLASH](https://github.com/henriksson-lab/flash-fastq-rs),
 [SKESA](https://github.com/henriksson-lab/skesa-rs), and
 [Pilon](https://github.com/henriksson-lab/pilon-rs).
 

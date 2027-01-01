@@ -22,7 +22,7 @@ anyhow = "1"
 bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive", "env"], optional = true }
 chrono = { version = "0.4", optional = true }
-flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-rs.git", rev = "cb317156734577da47e38757be33c47c3a0a036e", optional = true }
+flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-fastq-rs.git", rev = "cb317156734577da47e38757be33c47c3a0a036e", optional = true }
 kmc = { package = "kmc-rs", git = "https://github.com/henriksson-lab/kmc-rs.git", rev = "8ffcbdbcd26028cf3eace4b4c99f2a439cecc288", optional = true }
 lighter = { package = "lighter-rs", git = "https://github.com/henriksson-lab/lighter-rs.git", rev = "d22c20aa1b717bcf85754236fb772d30b7293dcf", optional = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

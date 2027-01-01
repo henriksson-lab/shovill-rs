@@ -329,7 +329,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "flash-rs"
 version = "1.2.11"
-source = "git+https://github.com/henriksson-lab/flash-rs.git?rev=cb317156734577da47e38757be33c47c3a0a036e#cb317156734577da47e38757be33c47c3a0a036e"
+source = "git+https://github.com/henriksson-lab/flash-fastq-rs.git?rev=cb317156734577da47e38757be33c47c3a0a036e#cb317156734577da47e38757be33c47c3a0a036e"
 dependencies = [
  "crossbeam-channel",
  "flate2",
