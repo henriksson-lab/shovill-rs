@@ -1,6 +1,6 @@
 use crate::{
     Assemble, fastq,
-    pipeline::{ContigNaming, summarize, write_skesa_draft},
+    pipeline::{ContigNaming, publish, summarize, write_skesa_draft},
     polish,
     process::Tools,
     trim,
@@ -10,8 +10,6 @@ use rayon::prelude::*;
 use shovill_rs::fastq::PairedReader;
 use shovill_rs::read_batch::{PairBatch, ReadView};
 use skesa::reads_getter::ReadsBuilder;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Input<'a> {
@@ -121,38 +119,23 @@ pub(crate) fn assemble(input: Input<'_>) -> Result<()> {
         tools,
     )?;
 
-    write_output(outdir, "contigs.fa", &final_fasta, reads, opts.force)?;
-    write_output(outdir, "skesa.gfa", &graph, reads, opts.force)?;
+    publish(
+        final_fasta.as_slice(),
+        outdir,
+        "contigs.fa",
+        reads,
+        opts.force,
+    )?;
+    publish(graph.as_slice(), outdir, "skesa.gfa", reads, opts.force)?;
     if let Some(changes) = changes {
-        write_output(outdir, "shovill.corrections", &changes, reads, opts.force)?;
+        publish(
+            changes.as_slice(),
+            outdir,
+            "shovill.corrections",
+            reads,
+            opts.force,
+        )?;
     }
-    Ok(())
-}
-
-fn write_output(
-    outdir: &Path,
-    name: &str,
-    contents: &[u8],
-    reads: &[PathBuf; 2],
-    force: bool,
-) -> Result<()> {
-    let path = outdir.join(name);
-    if force && path.symlink_metadata().is_ok() {
-        if let Ok(existing) = path.canonicalize() {
-            ensure!(
-                !reads.contains(&existing),
-                "output would replace an input: {}",
-                path.display()
-            );
-        }
-        fs::remove_file(&path)?;
-    }
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    output.write_all(contents)?;
     Ok(())
 }
 

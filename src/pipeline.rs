@@ -32,8 +32,6 @@ pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
     };
     let ram = opts.ram as usize;
     let half_ram = ram / 2;
-    let outdir = output_directory(&opts.outdir, opts.force)?;
-    let tools = Tools::new(tools_dir, &outdir)?;
     if opts.intermediate_storage == IntermediateStorage::Memory {
         ensure!(
             matches!(opts.assembler, Assembler::Skesa) && opts.opts.is_none(),
@@ -44,6 +42,11 @@ pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
             opts.nocorr || opts.aligner == "bwa-mem2-rs",
             "memory storage requires the built-in BWA-MEM2 aligner"
         );
+    }
+    let outdir = output_directory(&opts.outdir, opts.force)?;
+    let tools = Tools::new(tools_dir, &outdir)?;
+    tools.validate_log(&reads)?;
+    if opts.intermediate_storage == IntermediateStorage::Memory {
         return assemble(
             &opts, &tools, &outdir, None, &reads, cpus, ram, half_ram, &naming,
         );
@@ -79,14 +82,21 @@ pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
 }
 
 pub(crate) fn output_directory(path: &Path, force: bool) -> Result<PathBuf> {
-    if path.exists() {
-        ensure!(
-            path.is_dir() && force,
-            "{} already exists; use --force to replace Shovill outputs",
-            path.display()
-        );
-    } else {
-        fs::create_dir_all(path)?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::create_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {
+            ensure!(
+                force,
+                "{} already exists; use --force to replace Shovill outputs",
+                path.display()
+            );
+        }
+        Err(e) => {
+            return Err(e).with_context(|| format!("creating output directory {}", path.display()));
+        }
     }
     Ok(path.canonicalize()?)
 }
@@ -303,21 +313,34 @@ fn assemble(
         opts.depth,
         tools,
     )?;
-    publish(&final_fasta, outdir, "contigs.fa", reads)?;
+    publish(
+        File::open(&final_fasta)?,
+        outdir,
+        "contigs.fa",
+        reads,
+        opts.force,
+    )?;
     if let Some(graph) = graph {
         let extension = graph
             .extension()
             .and_then(|ext| ext.to_str())
             .unwrap_or("gfa");
         publish(
-            &graph,
+            File::open(&graph)?,
             outdir,
             &format!("{assembler_name}.{extension}"),
             reads,
+            opts.force,
         )?;
     }
     if let Some(changes) = changes_path {
-        publish(changes, outdir, "shovill.corrections", reads)?;
+        publish(
+            File::open(changes)?,
+            outdir,
+            "shovill.corrections",
+            reads,
+            opts.force,
+        )?;
     }
     Ok(())
 }
@@ -623,26 +646,63 @@ fn spades_kmers(explicit: Option<&str>, avg_len: usize) -> Result<String> {
         .join(","))
 }
 
-fn publish(source: &Path, outdir: &Path, name: &str, inputs: &[PathBuf]) -> Result<()> {
+/// Stage each output on its destination filesystem. A failed copy must
+/// leave the previous result intact, including when using --force.
+pub(crate) fn publish(
+    mut source: impl std::io::Read,
+    outdir: &Path,
+    name: &str,
+    inputs: &[PathBuf],
+    force: bool,
+) -> Result<()> {
     let destination = outdir.join(name);
-    if let Ok(existing) = destination.canonicalize() {
-        ensure!(
-            !inputs.contains(&existing),
-            "output would replace an input: {}",
-            destination.display()
-        );
-    }
+    let existing = match destination.symlink_metadata() {
+        Ok(meta) => {
+            ensure!(force, "{} already exists", destination.display());
+            ensure!(
+                meta.is_file(),
+                "refusing to replace non-regular file {}",
+                destination.display()
+            );
+            ensure!(
+                !inputs.contains(&destination.canonicalize()?),
+                "output would replace an input: {}",
+                destination.display()
+            );
+            Some(meta)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
     #[cfg(unix)]
     let mut temp = {
         use std::os::unix::fs::PermissionsExt;
+        // Never grant more access than the existing destination.
+        let mode = existing.map_or(0o666, |meta| meta.permissions().mode() & 0o666);
         tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o666))
+            .permissions(fs::Permissions::from_mode(mode))
             .tempfile_in(outdir)?
     };
     #[cfg(not(unix))]
-    let mut temp = tempfile::NamedTempFile::new_in(outdir)?;
-    std::io::copy(&mut File::open(source)?, temp.as_file_mut())?;
-    temp.persist(&destination)?;
+    let mut temp = {
+        if let Some(meta) = existing {
+            ensure!(
+                !meta.permissions().readonly(),
+                "read-only output: {}",
+                destination.display()
+            );
+        }
+        tempfile::NamedTempFile::new_in(outdir)?
+    };
+    std::io::copy(&mut source, temp.as_file_mut())
+        .with_context(|| format!("writing {}", destination.display()))?;
+    temp.flush()?;
+    if force {
+        temp.persist(&destination)
+    } else {
+        temp.persist_noclobber(&destination)
+    }
+    .with_context(|| format!("publishing {}", destination.display()))?;
     Ok(())
 }
 
@@ -809,4 +869,96 @@ pub(crate) fn summarize(
         "Contig length quartiles: {q1:.0}, {q2:.0}, {q3:.0} bp"
     ))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod file_safety {
+    use super::*;
+    use std::io::{self, Read};
+
+    struct FailedRead;
+
+    impl Read for FailedRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("simulated source failure"))
+        }
+    }
+
+    #[test]
+    fn failed_replacement_preserves_old_output() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = output_directory(&root.path().join("nested/out"), false)?;
+        assert!(output_directory(&dir, false).is_err());
+        assert_eq!(output_directory(&dir, true)?, dir);
+        publish(&b"old"[..], &dir, "result", &[], false)?;
+        let file = dir.join("result");
+        assert!(publish(&b"new"[..], &dir, "result", &[], false).is_err());
+        assert!(
+            publish(
+                b"partial".as_slice().chain(FailedRead),
+                &dir,
+                "result",
+                &[],
+                true
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&file)?, b"old");
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        publish(&b"new"[..], &dir, "result", &[], true)?;
+        assert_eq!(fs::read(file)?, b"new");
+        Ok(())
+    }
+
+    #[test]
+    fn protects_inputs_and_directories() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let file = dir.join("shovill.log");
+        fs::write(&file, b"input")?;
+        let inputs = [file.canonicalize()?];
+        let tools = Tools::new(None, dir)?;
+        assert!(tools.validate_log(&inputs).is_err());
+        assert!(publish(&b"new"[..], dir, "shovill.log", &inputs, true).is_err());
+        assert_eq!(fs::read(&file)?, b"input");
+        assert!(output_directory(&file, true).is_err());
+        fs::create_dir(dir.join("result"))?;
+        assert!(publish(&b"new"[..], dir, "result", &[], true).is_err());
+        assert!(dir.join("result").is_dir());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_and_results_do_not_follow_links() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let log = dir.join("shovill.log");
+        let file = dir.join("existing");
+        fs::write(&file, b"old")?;
+        let tools = Tools::new(None, dir)?;
+        symlink(&file, &log)?;
+        assert!(tools.log_file().is_err());
+        assert!(publish(&b"new"[..], dir, "shovill.log", &[], true).is_err());
+        assert!(log.is_symlink());
+        fs::remove_file(&log)?;
+        fs::hard_link(&file, &log)?;
+        assert!(tools.log_file().is_err());
+        assert_eq!(fs::read(&file)?, b"old");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_keeps_private_output_private() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir()?;
+        let file = root.path().join("private");
+        fs::write(&file, b"old")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+        publish(&b"new"[..], root.path(), "private", &[], true)?;
+        assert_eq!(file.metadata()?.permissions().mode() & 0o077, 0);
+        Ok(())
+    }
 }

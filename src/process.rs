@@ -59,18 +59,55 @@ impl Tools {
             let path = found.with_context(|| {
                 format!("could not find executable {name}; use PATH or --tools-dir")
             })?;
-            println!("{name}  {}", path.display());
+            writeln!(io::stdout().lock(), "{name}  {}", path.display())?;
         }
         Ok(())
     }
 
     pub fn log(&self, message: impl std::fmt::Display) -> io::Result<()> {
-        eprintln!("[shovill] {message}");
+        writeln!(io::stderr().lock(), "[shovill] {message}")?;
         writeln!(self.log_file()?, "[shovill] {message}")
     }
 
+    pub fn validate_log(&self, inputs: &[PathBuf]) -> Result<()> {
+        if self.log.try_exists()? {
+            ensure!(
+                !inputs.contains(&self.log.canonicalize()?),
+                "log would overwrite an input: {}",
+                self.log.display()
+            );
+        }
+        Ok(())
+    }
+
     pub fn log_file(&self) -> io::Result<File> {
-        OpenOptions::new().create(true).append(true).open(&self.log)
+        let mut options = OpenOptions::new();
+        options.append(true);
+        match self.log.symlink_metadata() {
+            Ok(meta) if !meta.is_file() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("log is not a regular file: {}", self.log.display()),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                options.create_new(true);
+            }
+            Err(e) => return Err(e),
+        }
+        let file = options.open(&self.log)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if file.metadata()?.nlink() != 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "refusing to append to a multiply linked log",
+                ));
+            }
+        }
+        Ok(file)
     }
 
     pub fn run(&self, command: &mut Command) -> Result<()> {

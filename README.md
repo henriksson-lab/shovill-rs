@@ -6,6 +6,8 @@ A Rust implementation of the paired-end assembly workflow from
 estimation, read sampling, trimming, read correction, stitching, and Pilon
 polishing. [Original Shovill Perl source](https://github.com/tseemann/shovill/blob/9f0e6c72227309f2c95bc7ce22f804b587e84a0e/bin/shovill)
 
+* 2027-01-02 — Kept the Shovill 1.4.3 baseline. Both storage modes now stage
+  each output before replacement and reject log paths that point to an input.
 * 2027-01-01 — 0.1.1 uses crates.io releases of BWA-MEM2, FLASH, Lighter, SKESA and Trimmomatic. Updated the paired-read alignment calls and fixture setup.
 * 2026-12-14 — Linked KMC, Trimmomatic, SKESA, and Pilon into the workflow.
 * 2026-12-13 — Switched to the standalone FLASH, Lighter, and Pilon ports.
@@ -159,7 +161,11 @@ configures the individual tools' budgets.
 The output directory contains `contigs.fa`, the assembler graph when
 available, `shovill.corrections` after polishing, and `shovill.log`. Use
 `--keepfiles` to retain the working directory and intermediate files. Use
-`--force` to run into an existing output directory.
+`--force` to run into an existing output directory. Each output file is
+written to a temporary file in that directory before replacement. If a
+write fails, any earlier files from the same run may already have been
+replaced. Symlinks and other non-regular output files are rejected.
+On Unix, the log must also have only one hard link.
 
 ## Polish
 
