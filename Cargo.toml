@@ -1,6 +1,6 @@
 [package]
 name = "shovill-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Rust implementation of the Shovill paired-end read assembly workflow"
 repository = "https://github.com/henriksson-lab/shovill-rs"
@@ -19,18 +19,18 @@ required-features = ["cli"]
 
 [dependencies]
 anyhow = "1"
-bwa = { package = "bwa-mem2-pure-rs", git = "https://github.com/henriksson-lab/bwa-mem2-pure-rs.git", rev = "6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6", default-features = false, optional = true }
+bwa = { package = "bwa-mem2-pure-rs", version = "0.3.0", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive", "env"], optional = true }
 chrono = { version = "0.4", optional = true }
-flash = { package = "flash-rs", git = "https://github.com/henriksson-lab/flash-fastq-rs.git", rev = "cb317156734577da47e38757be33c47c3a0a036e", optional = true }
+flash = { package = "flash-fastq-rs", version = "0.2.12", optional = true }
 kmc = { package = "kmc-rs", git = "https://github.com/henriksson-lab/kmc-rs.git", rev = "8ffcbdbcd26028cf3eace4b4c99f2a439cecc288", optional = true }
-lighter = { package = "lighter-rs", git = "https://github.com/henriksson-lab/lighter-fastq-rs.git", rev = "d22c20aa1b717bcf85754236fb772d30b7293dcf", optional = true }
+lighter = { package = "lighter-fastq-rs", version = "0.2.0", optional = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 noodles = { version = "0.109", features = ["fastq"] }
 pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "1f7edb3084533b8a8a2bf8707f3df784811bacf3", optional = true }
 rayon = { version = "1.12", optional = true }
 regex = { version = "1", optional = true }
 shlex = { version = "1", optional = true }
-skesa = { package = "skesa-rs", git = "https://github.com/henriksson-lab/skesa-rs.git", rev = "41e07ce4e7e59107fce36b81557321ece26f4687", optional = true }
+skesa = { package = "skesa-rs", version = "0.5.0", optional = true }
 tempfile = { version = "3", optional = true }
-trimmomatic = { package = "trimmomatic-rs", git = "https://github.com/henriksson-lab/trimmomatic-rs.git", rev = "34d76634513b04ac5ee2c3687617a5f30abdfa14", optional = true }
+trimmomatic = { package = "trimmomatic-rs", version = "0.3.0", optional = true }

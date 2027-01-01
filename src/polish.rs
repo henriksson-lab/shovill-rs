@@ -204,7 +204,7 @@ fn send_alignment_batches(
     pairs: &PairBatch,
     send: std::sync::mpsc::SyncSender<Vec<bwa::mem_api::MemAlignedRead>>,
 ) -> Result<()> {
-    use bwa::mem_api::MemReadPair;
+    use bwa::mem_api::PairedRead;
     let mut batch = Vec::new();
     let mut bases = 0u64;
     let limit = aligner.batch_bases();
@@ -214,7 +214,7 @@ fn send_alignment_batches(
             name == mate_name(second.name),
             "polishing mate names do not match"
         );
-        batch.push(MemReadPair {
+        batch.push(PairedRead {
             name: std::str::from_utf8(name)?,
             r1: first.sequence,
             q1: first.quality_scores,
@@ -225,7 +225,7 @@ fn send_alignment_batches(
         if bases >= limit {
             send.send(
                 aligner
-                    .align_pairs_records(&batch)
+                    .align_paired_records(&batch)
                     .map_err(|error| anyhow::anyhow!(error))?,
             )
             .context("polishing encoder stopped")?;
@@ -236,7 +236,7 @@ fn send_alignment_batches(
     if !batch.is_empty() {
         send.send(
             aligner
-                .align_pairs_records(&batch)
+                .align_paired_records(&batch)
                 .map_err(|error| anyhow::anyhow!(error))?,
         )
         .context("polishing encoder stopped")?;

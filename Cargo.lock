@@ -122,7 +122,8 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bwa-mem2-pure-rs"
 version = "0.3.0"
-source = "git+https://github.com/henriksson-lab/bwa-mem2-pure-rs.git?rev=6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6#6ea5d5f60b0f7c7ef936691c91c3eacfff37ceb6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a78943e0728288f82f7af15d102ddc0326fdb35f976e38378e33fc470ee0ac49"
 dependencies = [
  "cpu-time",
  "fearless_simd",
@@ -327,13 +328,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
-name = "flash-rs"
-version = "1.2.11"
-source = "git+https://github.com/henriksson-lab/flash-fastq-rs.git?rev=cb317156734577da47e38757be33c47c3a0a036e#cb317156734577da47e38757be33c47c3a0a036e"
+name = "flash-fastq-rs"
+version = "0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "baee737f8435f7e7af8ef84e5ac4c23ee367a1e619a992dec82b0b62c4db9b0c"
 dependencies = [
  "crossbeam-channel",
  "flate2",
  "memchr",
+ "same-file",
 ]
 
 [[package]]
@@ -524,9 +527,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "lighter-rs"
+name = "lighter-fastq-rs"
 version = "0.2.0"
-source = "git+https://github.com/henriksson-lab/lighter-fastq-rs.git?rev=d22c20aa1b717bcf85754236fb772d30b7293dcf#d22c20aa1b717bcf85754236fb772d30b7293dcf"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32019e1c32174e3c9ca1aebd62f91b9f22bc2bf549141888dedcedc4242be0d8"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -845,16 +849,16 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shovill-rs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "bwa-mem2-pure-rs",
  "chrono",
  "clap",
- "flash-rs",
+ "flash-fastq-rs",
  "flate2",
  "kmc-rs",
- "lighter-rs",
+ "lighter-fastq-rs",
  "noodles",
  "pilon-rs",
  "rayon",
@@ -874,7 +878,8 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "skesa-rs"
 version = "0.5.0"
-source = "git+https://github.com/henriksson-lab/skesa-rs.git?rev=41e07ce4e7e59107fce36b81557321ece26f4687#41e07ce4e7e59107fce36b81557321ece26f4687"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18dd331d80c39784062cd333f60f8e7646ce131ce6dc48caf9e90e435e4f482b"
 dependencies = [
  "flate2",
  "rayon",
@@ -929,14 +934,23 @@ dependencies = [
 
 [[package]]
 name = "trimmomatic-rs"
-version = "0.1.0"
-source = "git+https://github.com/henriksson-lab/trimmomatic-rs.git?rev=34d76634513b04ac5ee2c3687617a5f30abdfa14#34d76634513b04ac5ee2c3687617a5f30abdfa14"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38248d473ff44ab76e09436c4369adf8f2a1412e237e7a25a41da143dbd7e9cf"
 dependencies = [
  "bzip2",
  "flate2",
  "rayon",
  "regex",
+ "same-file",
+ "zip",
 ]
+
+[[package]]
+name = "typed-path"
+version = "0.12.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
 
 [[package]]
 name = "unicode-ident"
@@ -1107,6 +1121,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
 dependencies = [
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "zip"
+version = "8.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "typed-path",
 ]
 
 [[package]]

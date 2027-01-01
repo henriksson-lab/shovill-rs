@@ -6,6 +6,7 @@ A Rust implementation of the paired-end assembly workflow from
 estimation, read sampling, trimming, read correction, stitching, and Pilon
 polishing. [Original Shovill Perl source](https://github.com/tseemann/shovill/blob/9f0e6c72227309f2c95bc7ce22f804b587e84a0e/bin/shovill)
 
+* 2027-01-01 — 0.1.1 uses crates.io releases of BWA-MEM2, FLASH, Lighter, SKESA and Trimmomatic. Updated the paired-read alignment calls and fixture setup.
 * 2026-12-14 — Linked KMC, Trimmomatic, SKESA, and Pilon into the workflow.
 * 2026-12-13 — Switched to the standalone FLASH, Lighter, and Pilon ports.
 
@@ -38,52 +39,52 @@ at 1,973,268 bp and sampled 1,049,382 read pairs.
 
 ### Full SKESA workflow
 
-The table reports wall time on a shared Xeon Gold 6138 host with RAM-backed
-storage. The Shovill-rs columns average two runs per mode, in disk, memory,
-memory, disk order, with one Pilon worker. The build used SKESA `41e07ce`,
-Lighter `d22c20a`, Pilon `1f7edb3`, and KMC `8ffcbdb`.
-Shovill 1.4.3 was measured in a single earlier run under different shared-host
-load. Stages are grouped where the log markers differ between versions.
+The Rust columns show mean wall seconds over two runs per mode on a shared
+Xeon Gold 6138 host with RAM-backed storage. The disk workflow used
+BWA-MEM2 0.3.0 and native SAMtools 1.21, as in the CI fixture setup.
+Both modes used the same locked dependency versions. The Shovill 1.4.3
+column retains the earlier upstream run for context. Shared machine load and
+tool versions vary, so these numbers do not isolate the effect of dependency changes.
 
 | Step | Shovill-rs disk (s) | Shovill-rs memory (s) | Shovill 1.4.3 (s) |
 | --- | ---: | ---: | ---: |
 | Startup and dependency checks | <0.1 | <0.1 | 3.8 |
-| Read statistics | 3.2 | 3.6 | 8.3 |
-| Genome-size estimation (KMC) | 5.1 | 4.7 | 10.7 |
-| Read sampling and trimming (Trimmomatic) | 51.2 | 19.2 | 98.9 |
-| Read error correction (Lighter) | 26.3 | 11.2 | 92.1 |
-| Paired-read stitching (FLASH) | 14.6 | 4.7 | 75.8 |
-| SKESA draft assembly | 36.3 | 28.3 | 165.1 |
-| GFA graph construction | 38.1 | 31.2 | 108.7 |
-| Polishing reference indexing | 1.0 | 0.6 | 1.5 |
-| Align, clip, sort, and index reads | 46.6 | 15.2 | 31.0 |
-| Pilon polishing and final outputs | 8.2 | 3.6 | 18.7 |
-| **Total wall time** | **230.7** | **122.3** | **614.6** |
+| Read statistics | 2.5 | 2.1 | 8.3 |
+| Genome-size estimation (KMC) | 3.5 | 3.3 | 10.7 |
+| Read sampling and trimming (Trimmomatic) | 44.4 | 20.8 | 98.9 |
+| Read error correction (Lighter) | 17.1 | 7.4 | 92.1 |
+| Paired-read stitching (FLASH) | 11.9 | 3.7 | 75.8 |
+| SKESA draft assembly | 23.5 | 21.5 | 165.1 |
+| GFA graph construction | 27.0 | 27.4 | 108.7 |
+| Polishing reference indexing | 0.6 | 0.5 | 1.5 |
+| Align, clip, sort, and index reads | 24.7 | 10.5 | 31.0 |
+| Pilon polishing and final outputs | 5.4 | 2.7 | 18.7 |
+| **Total wall time** | **160.6** | **99.9** | **614.6** |
 
-The Shovill-rs disk runs took 233.3 s and 228.0 s. The memory runs took
-122.7 s and 121.9 s, averaging 47.0% less wall time. Peak RSS was 3.50 GiB
-on disk and 5.04–5.05 GiB in memory.
+The first disk run took 263.3 s including 111.6 s reading cold input.
+After warming the inputs, the two memory runs took 99.4 and 100.4 s and
+the two disk runs took 166.9 and 154.3 s. Only the warm runs contribute
+to the table. Peak RSS was 3.44–3.52 GiB on disk and 5.07–5.08 GiB in memory.
 
-One run per mode of the previous build (`c81ec90`), made between these runs,
-took 230.3 s on disk and 147.2 s in memory. Its SKESA draft assembly took
-57.6 s and 58.2 s, against averages of 36.3 s and 28.3 s for the current build.
-
-All runs produced 25 polished contigs and zero Pilon corrections. Apart from
-the date in the FASTA headers, both Shovill-rs memory runs produced
-byte-identical FASTA, GFA, and correction reports. They assembled
-1,976,329 bp. The Shovill-rs disk runs assembled 1,976,350 bp and
-1,976,058 bp. Shovill 1.4.3 also assembled 1,976,350 bp and shared 22 contig
-sequences with the memory runs when compared up to order and strand.
-[Earlier timings of build `c81ec90`](https://github.com/henriksson-lab/shovill-rs/blob/e836662/README.md#benchmark) ·
-[SKESA profile with identical packed reads](VERIFICATION.md#skesa-replay-on-fixed-read-order)
+All runs produced 25 polished contigs and zero Pilon corrections. Both
+memory runs produced byte-identical FASTA, GFA and correction files,
+totaling 1,976,064 assembled bases. They shared 20 of 25 contig sequences
+with the saved upstream output, allowing for order and strand. The two
+warm disk runs assembled 1,976,329 and 1,976,350 bases with 22 and 25
+matching contigs respectively. The smaller bundled regression fixture
+matched upstream at every checked stage and gave identical final files
+in both modes. See the [fixed-order comparison](VERIFICATION.md#skesa-replay-on-fixed-read-order)
+and [previous timings](https://github.com/henriksson-lab/shovill-rs/blob/6f0597d/README.md#benchmark).
 
 ### GFA connector on identical inputs
 
-Two runs per build used the same saved FLASH reads and draft assembly. The
-optimized Rust connector at `f6c932f` averaged 273.8 user CPU seconds, down
-from 388.0 in the previous Rust build and 355.3 in upstream C++ 1.1.1.
-All six GFA files matched byte for byte. The Rust builds used 16 codegen
-units and disabled cross-crate LTO.
+SKESA 0.5.0 averaged 183.9 user CPU seconds over two runs using the saved
+FLASH reads and draft assembly. Both graphs matched the saved graph byte
+for byte. The first run included cold input reads and took 147.2 s wall
+time, compared with 30.9 s on the second run. Earlier measurements on the
+same inputs averaged 273.8 user CPU seconds for Rust `f6c932f` and 355.3
+for C++ 1.1.1. The Rust builds used 16 codegen units with cross-crate LTO
+disabled.
 
 ## Build and run
 
@@ -93,12 +94,10 @@ cargo build --release --locked --features cli
 
 The build links Rust libraries for genome-size estimation, trimming, read
 correction, stitching, SKESA assembly, GFA construction, and Pilon polishing.
-[KMC](https://github.com/henriksson-lab/kmc-rs),
-[Trimmomatic](https://github.com/henriksson-lab/trimmomatic-rs),
-[Lighter](https://github.com/henriksson-lab/lighter-fastq-rs),
-[FLASH](https://github.com/henriksson-lab/flash-fastq-rs),
-[SKESA](https://github.com/henriksson-lab/skesa-rs), and
-[Pilon](https://github.com/henriksson-lab/pilon-rs).
+The lockfile uses crates.io releases for BWA-MEM2, Trimmomatic, Lighter,
+FLASH and SKESA. [KMC](https://github.com/henriksson-lab/kmc-rs) and
+[Pilon](https://github.com/henriksson-lab/pilon-rs) still use pinned Git
+revisions.
 
 Put the executables for the selected workflow on `PATH` or in a directory
 passed as `--tools-dir`.
