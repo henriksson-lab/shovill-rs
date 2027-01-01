@@ -70,41 +70,51 @@ impl Tools {
     }
 
     pub fn validate_log(&self, inputs: &[PathBuf]) -> Result<()> {
-        if self.log.try_exists()? {
-            ensure!(
-                !inputs.contains(&self.log.canonicalize()?),
-                "log would overwrite an input: {}",
-                self.log.display()
-            );
+        if let Some(meta) = self.log_metadata()? {
+            protect_inputs(&self.log, &meta, inputs)?;
         }
         Ok(())
     }
 
-    pub fn log_file(&self) -> io::Result<File> {
-        let mut options = OpenOptions::new();
-        options.append(true);
+    fn log_metadata(&self) -> io::Result<Option<std::fs::Metadata>> {
         match self.log.symlink_metadata() {
-            Ok(meta) if !meta.is_file() => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("log is not a regular file: {}", self.log.display()),
-                ));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                options.create_new(true);
-            }
-            Err(e) => return Err(e),
+            Ok(meta) if !meta.is_file() || meta.permissions().readonly() => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "log must be a writable regular file: {}",
+                    self.log.display()
+                ),
+            )),
+            Ok(meta) => Ok(Some(meta)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
-        let file = options.open(&self.log)?;
+    }
+
+    pub fn log_file(&self) -> io::Result<File> {
+        let before = self.log_metadata()?;
+        let file = OpenOptions::new()
+            .append(true)
+            .create_new(before.is_none())
+            .open(&self.log)?;
+        let opened = file.metadata()?;
+        if !opened.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "log is not a regular file",
+            ));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            if file.metadata()?.nlink() != 1 {
+            if opened.nlink() != 1 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "refusing to append to a multiply linked log",
                 ));
+            }
+            if before.is_some_and(|meta| (meta.dev(), meta.ino()) != (opened.dev(), opened.ino())) {
+                return Err(io::Error::other("log changed while opening"));
             }
         }
         Ok(file)
@@ -136,4 +146,35 @@ fn executable(path: &Path) -> bool {
         #[cfg(not(unix))]
         metadata.is_file()
     })
+}
+
+/// Compare file identities, including hard links and alternate mount paths.
+/// Unix metadata avoids opening named pipes and write-only files for reading.
+pub(crate) fn protect_inputs(
+    destination: &Path,
+    meta: &std::fs::Metadata,
+    inputs: &[PathBuf],
+) -> Result<()> {
+    for input in inputs {
+        #[cfg(unix)]
+        let same = {
+            use std::os::unix::fs::MetadataExt;
+            let source = input
+                .metadata()
+                .with_context(|| format!("checking input {}", input.display()))?;
+            (source.dev(), source.ino()) == (meta.dev(), meta.ino())
+        };
+        #[cfg(not(unix))]
+        let same = {
+            let _ = meta;
+            same_file::is_same_file(input, destination)?
+        };
+        ensure!(
+            !same,
+            "output {} would overwrite input {}",
+            destination.display(),
+            input.display()
+        );
+    }
+    Ok(())
 }

@@ -8,7 +8,7 @@ repository = "https://github.com/henriksson-lab/shovill-rs"
 [features]
 cli = [
     "dep:bwa", "dep:chrono", "dep:clap", "dep:flash", "dep:kmc", "dep:lighter", "dep:pilon", "dep:rayon",
-    "dep:regex", "dep:shlex", "dep:skesa", "dep:trimmomatic",
+    "dep:regex", "dep:same-file", "dep:shlex", "dep:skesa", "dep:trimmomatic",
     "noodles/bam", "noodles/bgzf", "noodles/fasta", "noodles/sam", "spill",
 ]
 spill = ["dep:tempfile"]
@@ -30,6 +30,7 @@ noodles = { version = "0.109", features = ["fastq"] }
 pilon = { package = "pilon-rs", git = "https://github.com/henriksson-lab/pilon-rs.git", rev = "1f7edb3084533b8a8a2bf8707f3df784811bacf3", optional = true }
 rayon = { version = "1.12", optional = true }
 regex = { version = "1", optional = true }
+same-file = { version = "1", optional = true }
 shlex = { version = "1", optional = true }
 skesa = { package = "skesa-rs", version = "0.5.0", optional = true }
 tempfile = { version = "3", optional = true }

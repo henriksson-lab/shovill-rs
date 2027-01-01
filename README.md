@@ -7,7 +7,8 @@ estimation, read sampling, trimming, read correction, stitching, and Pilon
 polishing. [Original Shovill Perl source](https://github.com/tseemann/shovill/blob/9f0e6c72227309f2c95bc7ce22f804b587e84a0e/bin/shovill)
 
 * 2027-01-02 — Kept the Shovill 1.4.3 baseline. Both storage modes now stage
-  each output before replacement and reject log paths that point to an input.
+  each output before replacement and check for hard links to inputs. The CLI
+  handles paths named after subcommands and reports help-output failures.
 * 2027-01-01 — 0.1.1 uses crates.io releases of BWA-MEM2, FLASH, Lighter, SKESA and Trimmomatic. Updated the paired-read alignment calls and fixture setup.
 * 2026-12-14 — Linked KMC, Trimmomatic, SKESA, and Pilon into the workflow.
 * 2026-12-13 — Switched to the standalone FLASH, Lighter, and Pilon ports.
@@ -32,7 +33,11 @@ testing and reuse. Please report discrepancies with the assembler and tool
 versions, the command line, and a small fixture.
 [Henriksson Lab’s Rust translation notes](https://github.com/henriksson-lab/rustification)
 
+See [upstream findings](UPSTREAM_BUGS.md) and [compatibility notes](DEVIATIONS.md) for the scope of the review.
+
 ## Benchmark
+
+The timings below predate the 2027-01-02 CLI and filesystem review.
 
 The SKESA benchmark used isolate `A_E01_S49` with 1,491,728 input read pairs.
 All runs used 8 threads, `--ram 16`, 150× target depth, trimming, a 200 bp

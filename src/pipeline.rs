@@ -82,10 +82,13 @@ pub fn run(opts: Assemble, tools_dir: Option<&Path>) -> Result<()> {
 }
 
 pub(crate) fn output_directory(path: &Path, force: bool) -> Result<PathBuf> {
+    // mkdir("out/.") fails when "out" is new. Normalize dot components
+    // without collapsing "..", which can cross a symlink.
+    let path: PathBuf = path.components().collect();
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    match fs::create_dir(path) {
+    match fs::create_dir(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {
             ensure!(
@@ -655,6 +658,10 @@ pub(crate) fn publish(
     inputs: &[PathBuf],
     force: bool,
 ) -> Result<()> {
+    ensure!(
+        Path::new(name).file_name() == Some(std::ffi::OsStr::new(name)),
+        "expected an output filename"
+    );
     let destination = outdir.join(name);
     let existing = match destination.symlink_metadata() {
         Ok(meta) => {
@@ -665,10 +672,11 @@ pub(crate) fn publish(
                 destination.display()
             );
             ensure!(
-                !inputs.contains(&destination.canonicalize()?),
-                "output would replace an input: {}",
+                !meta.permissions().readonly(),
+                "read-only output: {}",
                 destination.display()
             );
+            crate::process::protect_inputs(&destination, &meta, inputs)?;
             Some(meta)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -678,28 +686,51 @@ pub(crate) fn publish(
     let mut temp = {
         use std::os::unix::fs::PermissionsExt;
         // Never grant more access than the existing destination.
-        let mode = existing.map_or(0o666, |meta| meta.permissions().mode() & 0o666);
+        let mode = existing
+            .as_ref()
+            .map_or(0o666, |meta| meta.permissions().mode() & 0o666);
         tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(mode))
             .tempfile_in(outdir)?
     };
     #[cfg(not(unix))]
-    let mut temp = {
-        if let Some(meta) = existing {
-            ensure!(
-                !meta.permissions().readonly(),
-                "read-only output: {}",
-                destination.display()
-            );
-        }
-        tempfile::NamedTempFile::new_in(outdir)?
-    };
+    let previous = existing
+        .as_ref()
+        .map(|_| same_file::Handle::from_path(&destination))
+        .transpose()?;
+    #[cfg(not(unix))]
+    let mut temp = tempfile::NamedTempFile::new_in(outdir)?;
     std::io::copy(&mut source, temp.as_file_mut())
         .with_context(|| format!("writing {}", destination.display()))?;
-    temp.flush()?;
-    if force {
+    // A successful write can still fail during delayed allocation or writeback.
+    // Ask the filesystem for those errors before replacing an older result.
+    temp.as_file()
+        .sync_all()
+        .with_context(|| format!("syncing {}", destination.display()))?;
+    if let Some(original) = existing {
+        // Staging may take a long time. Recheck the file approved for
+        // replacement, including permissions used to create the temporary.
+        let current = destination.symlink_metadata()?;
+        #[cfg(unix)]
+        let unchanged = {
+            use std::os::unix::fs::MetadataExt;
+            (original.dev(), original.ino()) == (current.dev(), current.ino())
+        };
+        #[cfg(not(unix))]
+        let unchanged = Some(same_file::Handle::from_path(&destination)?) == previous;
+        ensure!(
+            current.is_file()
+                && unchanged
+                && original.permissions() == current.permissions()
+                && original.len() == current.len()
+                && original.modified()? == current.modified()?,
+            "{} changed while writing",
+            destination.display()
+        );
         temp.persist(&destination)
     } else {
+        // Even with --force a file that appeared during the copy has never
+        // been checked for input aliases or private permissions.
         temp.persist_noclobber(&destination)
     }
     .with_context(|| format!("publishing {}", destination.display()))?;
@@ -885,6 +916,17 @@ mod file_safety {
     }
 
     #[test]
+    fn output_directory_accepts_trailing_dot() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("nested/out/.");
+        let created = output_directory(&path, false)?;
+        assert_eq!(created, path.canonicalize()?);
+        assert!(output_directory(&path, false).is_err());
+        assert_eq!(created, output_directory(&path, true)?);
+        Ok(())
+    }
+
+    #[test]
     fn failed_replacement_preserves_old_output() -> Result<()> {
         let root = tempfile::tempdir()?;
         let dir = output_directory(&root.path().join("nested/out"), false)?;
@@ -946,6 +988,78 @@ mod file_safety {
         fs::hard_link(&file, &log)?;
         assert!(tools.log_file().is_err());
         assert_eq!(fs::read(&file)?, b"old");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_hard_linked_inputs_before_writing() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let source = dir.join("source");
+        fs::write(&source, b"input")?;
+        let inputs = [source.canonicalize()?];
+        for name in ["result", "shovill.log"] {
+            fs::hard_link(&source, dir.join(name))?;
+        }
+        let tools = Tools::new(None, dir)?;
+        assert!(tools.validate_log(&inputs).is_err());
+        assert!(publish(&b"new"[..], dir, "result", &inputs, true).is_err());
+        assert_eq!(fs::read(dir.join("result"))?, b"input");
+        assert_eq!(fs::read(source)?, b"input");
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_honors_read_only_files() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let tools = Tools::new(None, dir)?;
+        let path = dir.join("shovill.log");
+        fs::write(&path, b"old")?;
+        let original = path.metadata()?.permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked)?;
+        let log = tools.log_file();
+        let result = publish(&b"new"[..], dir, "shovill.log", &[], true);
+        fs::set_permissions(&path, original)?;
+        assert!(log.is_err());
+        assert!(result.is_err());
+        assert_eq!(fs::read(path)?, b"old");
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_does_not_clobber_a_concurrent_writer() -> Result<()> {
+        struct ConcurrentWrite(PathBuf);
+        impl Read for ConcurrentWrite {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                fs::write(&self.0, b"another writer")?;
+                Ok(0)
+            }
+        }
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let file = dir.join("result");
+        for existing in [false, true] {
+            if existing {
+                fs::write(&file, b"old")?;
+            }
+            assert!(publish(ConcurrentWrite(file.clone()), dir, "result", &[], true).is_err());
+            assert_eq!(fs::read(&file)?, b"another writer");
+            assert_eq!(fs::read_dir(dir)?.count(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_stays_in_output_directory() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = output_directory(&root.path().join("out"), false)?;
+        let file = root.path().join("result");
+        fs::write(&file, b"old")?;
+        assert!(publish(&b"new"[..], &dir, "../result", &[], true).is_err());
+        assert_eq!(fs::read(file)?, b"old");
         Ok(())
     }
 

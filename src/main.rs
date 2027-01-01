@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use noodles::fasta::fai;
 use shovill_rs::fastq;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -31,6 +31,7 @@ enum Mode {
     /// Apply Shovill's clipping filter to SAM.
     Samclip(Samclip),
     /// Locate the executables used by this workflow.
+    #[command(long_flag = "check")]
     Check {
         #[arg(long, default_value = "skesa")]
         assembler: Assembler,
@@ -153,22 +154,49 @@ fn available_cpus() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-fn main() -> Result<()> {
-    let mut args: Vec<_> = std::env::args_os().collect();
-    if args
-        .iter()
-        .any(|arg| arg == "--R1" || arg.to_str().is_some_and(|s| s.starts_with("--R1=")))
-        && !args
+/// Preserve the original invocation without a subcommand. Only the leading
+/// command position can name a subcommand. Later words can be path values.
+fn cli_args(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut pos = 1;
+    while let Some(arg) = args.get(pos) {
+        if arg == "--tools-dir" {
+            pos += 2;
+        } else if arg.as_encoded_bytes().starts_with(b"--tools-dir=") {
+            pos += 1;
+        } else {
+            break;
+        }
+    }
+
+    if let Some(first) = args.get(pos)
+        && first.as_encoded_bytes().starts_with(b"--")
+        && !matches!(
+            first.to_str(),
+            Some("--check" | "--help" | "--version" | "--")
+        )
+        && args[pos..]
             .iter()
-            .skip(1)
-            .any(|arg| matches!(arg.to_str(), Some("assemble" | "polish" | "samclip")))
+            .take_while(|a| *a != "--")
+            .any(|arg| arg == "--R1" || arg.as_encoded_bytes().starts_with(b"--R1="))
     {
-        args.insert(1, "assemble".into());
+        args.insert(pos, "assemble".into());
     }
-    if let Some(index) = args.iter().position(|arg| arg == "--check") {
-        args[index] = "check".into();
-    }
-    let cli = Cli::parse_from(args);
+    args
+}
+
+fn main() -> Result<std::process::ExitCode> {
+    let cli = match Cli::try_parse_from(cli_args(std::env::args_os().collect())) {
+        Ok(cli) => cli,
+        Err(error) => {
+            error.print()?;
+            return Ok(std::process::ExitCode::from(error.exit_code() as u8));
+        }
+    };
+    run(cli)?;
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Mode::Assemble(opts) => pipeline::run(opts, cli.tools_dir.as_deref()),
         Mode::Check { assembler } => {
@@ -211,14 +239,16 @@ fn main() -> Result<()> {
                     }
                 }
             }
-            eprintln!(
+            output.flush()?;
+            writeln!(
+                io::stderr().lock(),
                 "[samclip] Total SAM records {}, removed {}, allowed {}, passed {}. Header contained {} lines.",
                 stats.records,
                 stats.removed,
                 stats.allowed_clipped,
                 stats.records - stats.removed,
                 stats.headers
-            );
+            )?;
             Ok(())
         }
         Mode::Polish(opts) => {
@@ -252,5 +282,79 @@ fn main() -> Result<()> {
             tools.log(format_args!("Polished FASTA: {}", polished.fasta.display()))?;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod cli_paths {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(cli_args(args.iter().map(OsString::from).collect())).unwrap()
+    }
+
+    #[test]
+    fn subcommand_names_are_valid_path_values() {
+        let cli = parse(&[
+            "prog",
+            "--tools-dir",
+            "polish",
+            "--outdir",
+            "samclip",
+            "--R1",
+            "assemble",
+            "--R2",
+            "check",
+        ]);
+        assert_eq!(cli.tools_dir.as_deref(), Some(Path::new("polish")));
+        let Mode::Assemble(opts) = cli.command else {
+            panic!("wrong command")
+        };
+        assert_eq!(opts.outdir, Path::new("samclip"));
+        assert_eq!(opts.r1, Path::new("assemble"));
+    }
+
+    #[test]
+    fn check_only_acts_as_a_command_at_top_level() {
+        assert!(matches!(
+            parse(&["prog", "--tools-dir=samclip", "--check"]).command,
+            Mode::Check { .. }
+        ));
+        let cli = parse(&[
+            "prog",
+            "assemble",
+            "--R1=a",
+            "--R2=b",
+            "--outdir=x",
+            "--opts",
+            "--check",
+        ]);
+        let Mode::Assemble(opts) = cli.command else {
+            panic!("wrong command")
+        };
+        assert_eq!(opts.opts.as_deref(), Some("--check"));
+        let cli = parse(&["prog", "samclip", "--ref=a", "--", "--check", "--R1"]);
+        let Mode::Samclip(opts) = cli.command else {
+            panic!("wrong command")
+        };
+        assert_eq!(
+            opts.input,
+            [PathBuf::from("--check"), PathBuf::from("--R1")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attached_os_path_does_not_require_unicode() {
+        use std::os::unix::ffi::OsStringExt;
+        let mut args = vec!["prog".into(), "--outdir=x".into(), "--R2=b".into()];
+        args.push(OsString::from_vec(b"--R1=\xff".to_vec()));
+        let cli = Cli::try_parse_from(cli_args(args)).unwrap();
+        let Mode::Assemble(opts) = cli.command else {
+            panic!("wrong command")
+        };
+        assert_eq!(opts.r1.as_os_str().as_encoded_bytes(), &[255]);
     }
 }
